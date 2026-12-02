@@ -11,9 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { gdriveApi, type GDriveFile } from "@/lib/gdrive/api";
+import { gdriveFileCache } from "@/lib/gdrive/fileCache";
 import { toast } from "sonner";
 
 export function DriveSaveDialog({
@@ -50,13 +52,24 @@ export function DriveSaveDialog({
 
   const listFolder = useCallback(async (folderId: string | undefined) => {
     setLoading(true);
+    setFiles([]); // clear stale list so the loading indicator shows instead of old content
     try {
+      const cached = gdriveFileCache.get(folderId);
+      if (cached) {
+        setFiles(cached.files.filter((f) => f.kind === "folder"));
+        setCurrentFolder(folderId);
+        setCurrentFolderName(folderId === undefined ? "My Drive" : undefined);
+        setLoading(false);
+        return;
+      }
+
       const listInput: { folderId?: string; orderBy: string } = { orderBy: "folder,name" };
       if (folderId) listInput.folderId = folderId;
       const r = await gdriveApi.files(listInput);
       setFiles(r.files.filter((f) => f.kind === "folder"));
       setCurrentFolder(folderId);
       setCurrentFolderName(folderId === undefined ? "My Drive" : undefined);
+      gdriveFileCache.set(folderId, r.files);
     } catch {
       toast.error("Couldn't read Drive folder");
     } finally {
@@ -164,9 +177,29 @@ export function DriveSaveDialog({
     }
   };
 
+  // Truncate folder names to at most 10 characters.
+  const truncateName = (name: string) => (name.length > 10 ? `${name.slice(0, 10)}…` : name);
+
+  // Breadcrumbs: max 4 folder names shown. When more than 4 levels are
+  // navigated, collapse the earlier ones into "…" near the back button and
+  // keep only the last three folder names.
+  const allBreadcrumbItems: Array<{ id: string; name: string }> = breadcrumbs;
+  const visibleBreadcrumbs: Array<
+    { index: number; item: { id: string; name: string } } | "ellipsis"
+  > =
+    breadcrumbs.length <= 4
+      ? allBreadcrumbItems.map((item, index) => ({ index, item }))
+      : [
+          "ellipsis",
+          ...allBreadcrumbItems.slice(-4).map((item, i) => ({
+            index: allBreadcrumbItems.length - 4 + i,
+            item,
+          })),
+        ];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-140 sm:max-h-[70vh] flex flex-col">
+      <DialogContent className="sm:max-w-160 sm:max-h-[70vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>Save to Google Drive</DialogTitle>
           <DialogDescription>Choose a Drive folder and file name for this draft.</DialogDescription>
@@ -213,24 +246,60 @@ export function DriveSaveDialog({
                   <Home className="size-4" /> My Drive
                 </Button>
                 {breadcrumbs.length > 0 && (
-                  <Button variant="ghost" size="sm" onClick={goBack} disabled={loading}>
+                  <Button
+                    className="pl-0"
+                    variant="link"
+                    size="sm"
+                    onClick={goBack}
+                    disabled={loading}
+                  >
                     <ChevronRight className="size-4 rotate-180" /> Back
                   </Button>
                 )}
-                {breadcrumbs.map((b, i) => (
-                  <span key={i} className="text-xs text-muted-foreground flex items-center gap-1">
-                    {i > 0 && <ChevronRight className="size-3.5" />}
-                    <button
-                      onClick={() => {
-                        setBreadcrumbs(breadcrumbs.slice(0, i + 1));
-                        void listFolder(i === 0 ? undefined : breadcrumbs[i - 1]!.id);
-                      }}
-                      className="text-sm underline underline-offset-4 hover:text-foreground"
-                    >
-                      {b.name}
-                    </button>
-                  </span>
-                ))}
+                <div className="flex items-center gap-1 max-w-full overflow-hidden">
+                  {visibleBreadcrumbs.map((entry, i) => {
+                    if (entry === "ellipsis") {
+                      return (
+                        <span key={i} className="text-xs text-muted-foreground shrink-0">
+                          …
+                        </span>
+                      );
+                    }
+
+                    const { index, item } = entry;
+                    const isLast = index === allBreadcrumbItems.length - 1;
+                    const name = truncateName(item.name);
+
+                    return (
+                      <span key={i} className="text-xs text-muted-foreground flex items-center">
+                        {i > 0 && <ChevronRight className="size-3.5 shrink-0" />}
+                        {isLast ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="text-sm font-medium shrink-0 truncate">{name}</span>
+                            </TooltipTrigger>
+                            <TooltipContent>{item.name}</TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                onClick={() => {
+                                  setBreadcrumbs(breadcrumbs.slice(0, index + 1));
+                                  void listFolder(breadcrumbs[index]!.id);
+                                }}
+                                className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
+                              >
+                                {name}
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent>{item.name}</TooltipContent>
+                          </Tooltip>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
               <div className="space-y-1">
                 {files.map((f) => (

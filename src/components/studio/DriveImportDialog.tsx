@@ -1,6 +1,6 @@
 // Import one or more Markdown files from Google Drive into local drafts.
 import { ExternalLink as DriveIcon, Folder, FileText, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -11,8 +11,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { documentStore, type MdDocument } from "@/lib/storage/documentStore";
 import { gdriveApi, type ImportResult, type GDriveFile } from "@/lib/gdrive/api";
+import { gdriveFileCache } from "@/lib/gdrive/fileCache";
 import { toast } from "sonner";
 
 export function DriveImportDialog({
@@ -38,27 +40,33 @@ export function DriveImportDialog({
     void listFolder(undefined);
   }, [open]);
 
-  const listFolder = async (folderId: string | undefined) => {
+  const listFolder = useCallback(async (folderId: string | undefined) => {
     setLoading(true);
+    setFiles([]); // clear stale list so the loading indicator shows instead of old content
     try {
+      const cached = gdriveFileCache.get(folderId);
+      if (cached) {
+        setFiles(
+          cached.files.filter((f) => f.kind === "folder" || /\.md|\.markdown|\.txt$/i.test(f.name)),
+        );
+        setLoading(false);
+        return;
+      }
+
       const listInput: { folderId?: string; orderBy: string } = { orderBy: "folder,name" };
       if (folderId) listInput.folderId = folderId;
       const r = await gdriveApi.files(listInput);
-      console.error(
-        "[gdrive] import: listFolder result=",
-        r.files.map((f) => ({ id: f.id, name: f.name, kind: f.kind })),
-        "folderId=",
-        folderId,
+      const filtered = r.files.filter(
+        (f) => f.kind === "folder" || /\.md|\.markdown|\.txt$/i.test(f.name),
       );
-      setFiles(
-        r.files.filter((f) => f.kind === "folder" || /\.md|\.markdown|\.txt$/i.test(f.name)),
-      );
+      setFiles(filtered);
+      gdriveFileCache.set(folderId, r.files);
     } catch {
       toast.error("Couldn't read Drive folder");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const openFolder = async (file: GDriveFile) => {
     setBreadcrumbs((bs) => [...bs, { id: file.id, name: file.name }]);
@@ -123,6 +131,30 @@ export function DriveImportDialog({
     }
   };
 
+  // Truncate folder names to at most 10 characters.
+  const truncateName = (name: string) => (name.length > 10 ? `${name.slice(0, 10)}…` : name);
+
+  // Breadcrumbs: max 4 folder names shown. When more than 4 levels are
+  // navigated, collapse the earlier ones into "…" near the back button and
+  // keep only the last three folder names.
+  const allBreadcrumbItems: Array<{ id: string | undefined; name: string }> = [
+    { id: undefined, name: "My Drive" },
+    ...breadcrumbs,
+  ];
+  const visibleBreadcrumbs: Array<
+    { index: number; item: { id: string | undefined; name: string } } | "ellipsis"
+  > =
+    breadcrumbs.length <= 4
+      ? allBreadcrumbItems.map((item, index) => ({ index, item }))
+      : [
+          { index: 0, item: allBreadcrumbItems[0]! },
+          "ellipsis",
+          ...allBreadcrumbItems.slice(-4).map((item, i) => ({
+            index: allBreadcrumbItems.length - 4 + i,
+            item,
+          })),
+        ];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-160 sm:max-h-[70vh] flex flex-col">
@@ -133,61 +165,102 @@ export function DriveImportDialog({
         <div className="flex-1 overflow-auto border-b border-border p-4">
           <div className="flex items-center gap-2 mb-4">
             {breadcrumbs.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={goBack} disabled={loading}>
+              <Button className="pl-0" variant="link" size="sm" onClick={goBack} disabled={loading}>
                 <ChevronRight className="size-4 rotate-180" /> Back
               </Button>
             )}
-            {breadcrumbs.map((b, i) => (
-              <span key={i} className="text-xs text-muted-foreground flex items-center gap-1">
-                {i > 0 && <ChevronRight className="size-3.5" />}
-                <button
-                  onClick={() => {
-                    setBreadcrumbs(breadcrumbs.slice(0, i + 1));
-                    void listFolder(i === 0 ? undefined : breadcrumbs[i - 1]!.id);
-                  }}
-                  className="text-sm underline underline-offset-4 hover:text-foreground"
-                >
-                  {b.name}
-                </button>
-              </span>
-            ))}
-          </div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              {files.length} item(s)
-            </span>
+            <div className="flex items-center gap-1 max-w-full overflow-hidden">
+              {visibleBreadcrumbs.map((entry, i) => {
+                if (entry === "ellipsis") {
+                  return (
+                    <span key={i} className="text-xs text-muted-foreground shrink-0">
+                      …
+                    </span>
+                  );
+                }
+
+                const { index, item } = entry;
+                const isMyDrive = index === 0;
+                const isLast = index === allBreadcrumbItems.length - 1;
+                const name = truncateName(item.name);
+
+                return (
+                  <span key={i} className="text-xs text-muted-foreground flex items-center">
+                    {i > 0 && <ChevronRight className="size-3.5 shrink-0" />}
+                    {isMyDrive ? (
+                      <button
+                        onClick={() => {
+                          setBreadcrumbs([]);
+                          void listFolder(undefined);
+                        }}
+                        className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
+                      >
+                        {name}
+                      </button>
+                    ) : isLast ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="text-sm font-medium shrink-0 truncate">{name}</span>
+                        </TooltipTrigger>
+                        <TooltipContent>{item.name}</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            onClick={() => {
+                              setBreadcrumbs(breadcrumbs.slice(0, index));
+                              void listFolder(breadcrumbs[index - 1]?.id);
+                            }}
+                            className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
+                          >
+                            {name}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>{item.name}</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
           </div>
           <div className="space-y-1">
-            {files.map((f) => (
-              <div
-                key={f.id}
-                className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer select-none hover:bg-accent"
-                onClick={() => (f.kind === "folder" ? void openFolder(f) : toggle(f.id))}
-              >
-                {f.kind === "folder" ? (
-                  <Folder className="size-4 text-muted-foreground" />
-                ) : (
-                  <FileText className="size-4 text-muted-foreground" />
-                )}
-                <span className="flex-1 min-w-0 truncate">{f.name}</span>
-                {f.kind !== "folder" && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggle(f.id);
-                    }}
-                    className="shrink-0 p-1 rounded hover:bg-accent"
-                    aria-label={selected.has(f.id) ? "Deselect" : "Select"}
-                  >
-                    {selected.has(f.id) ? (
-                      <DriveIcon className="size-4" />
-                    ) : (
-                      <CircleSelect className="size-4" />
-                    )}
-                  </button>
-                )}
-              </div>
-            ))}
+            {files.map((f) => {
+              const isSelected = selected.has(f.id);
+              return (
+                <div
+                  key={f.id}
+                  className={`flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer select-none hover:bg-accent transition-colors ${
+                    isSelected ? "bg-accent text-accent-foreground" : ""
+                  }`}
+                  onClick={() => (f.kind === "folder" ? void openFolder(f) : toggle(f.id))}
+                >
+                  {f.kind === "folder" ? (
+                    <Folder className="size-4 text-muted-foreground" />
+                  ) : (
+                    <FileText className="size-4 text-muted-foreground" />
+                  )}
+                  <span className="flex-1 min-w-0 truncate">{f.name}</span>
+                  {f.kind !== "folder" && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggle(f.id);
+                      }}
+                      className="shrink-0 p-1 rounded hover:bg-accent"
+                      aria-label={isSelected ? "Deselect" : "Select"}
+                    >
+                      {isSelected ? (
+                        <DriveIcon className="size-4" />
+                      ) : (
+                        <CircleSelect className="size-4" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
             {loading && (
               <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
                 Loading…
