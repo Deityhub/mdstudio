@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { SITE, mailTo, sentTo, unique } from "./mail-server";
 import { type Account, account, shareDraft } from "./review-helpers";
 

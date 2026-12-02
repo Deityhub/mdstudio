@@ -294,7 +294,7 @@ export function ShareComments({
     tops: new Map(),
     height: 0,
   });
-  const [tick, setTick] = useState(0);
+  const [_tick, setTick] = useState(0);
   const aside = useRef<HTMLElement>(null);
   const cards = useRef(new Map<string, HTMLElement>());
 

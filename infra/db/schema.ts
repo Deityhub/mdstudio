@@ -1,14 +1,6 @@
 // Single SQLite schema shared by Cloudflare D1 and self-hosted better-sqlite3.
 // Authoritative table list: docs/SYSTEM_SPEC.md section 6. Timestamps are Unix milliseconds.
-import {
-  index,
-  integer,
-  primaryKey,
-  sqliteTable,
-  text,
-  unique,
-  uniqueIndex,
-} from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
@@ -351,4 +343,44 @@ export const auditLog = sqliteTable(
     detail: text("detail").notNull().default("{}"),
   },
   (t) => [index("idx_audit_at").on(t.at)],
+);
+
+/** A writer's Google Drive connection. The Drive token is sealed (AES-GCM, bound to userId). */
+export const googleDriveConnections = sqliteTable("google_drive_connections", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  /** Google account id for the connected Drive account. */
+  driveUserId: text("drive_user_id").notNull(),
+  /** Email of the connected Drive account (shown in Settings). */
+  email: text("email").notNull(),
+  /** Scopes Google granted, space separated. */
+  scope: text("scope").notNull(),
+  tokenSealed: text("token_sealed").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+/** Remembered Drive destination for a draft, so "Save again" overwrites the same Drive file. */
+export const googleDriveDestinations = sqliteTable(
+  "google_drive_destinations",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    documentId: text("document_id").notNull(),
+    /** Drive file id of the last upload (files.update target on re-save). */
+    driveFileId: text("drive_file_id").notNull(),
+    /** Drive folder id the file lives in. */
+    folderId: text("folder_id").notNull(),
+    folderName: text("folder_name").notNull(),
+    fileName: text("file_name").notNull(),
+    /** Drive webViewLink, so the chip can open the file in Drive. */
+    webViewLink: text("web_view_link").notNull(),
+    savedAt: integer("saved_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("google_drive_destinations_document").on(t.documentId),
+    index("idx_google_drive_destinations_user").on(t.userId),
+  ],
 );

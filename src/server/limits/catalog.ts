@@ -34,6 +34,9 @@ export const LIMITS = {
   github_publishes_per_hour: { type: "number", fallback: 30 },
   github_reads_per_hour: { type: "number", fallback: 120 },
   ai_changes_per_hour: { type: "number", fallback: 300 },
+  // Google Drive import and upload
+  gdrive_imports_per_hour: { type: "number", fallback: 10, env: "MAX_GDRIVE_IMPORTS_PER_HOUR" },
+  gdrive_uploads_per_hour: { type: "number", fallback: 10, env: "MAX_GDRIVE_UPLOADS_PER_HOUR" },
 } as const satisfies Record<string, Spec>;
 
 export type LimitKey = keyof typeof LIMITS;

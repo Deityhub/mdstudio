@@ -33,7 +33,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { authMessage, signIn } from "@/lib/account/client";
+import { signIn } from "@/lib/account/client";
 import { accountStore, cloudReady, useAccount } from "@/lib/account/store";
 import { useConfirmEmailAsked } from "@/lib/account/verify-prompt";
 import { documentStore } from "@/lib/storage/documentStore";

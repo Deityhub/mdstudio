@@ -5,6 +5,7 @@ import { ChooseCloudDrafts } from "@/components/studio/CloudDialogs";
 import { ManageImages } from "@/components/studio/ManageImages";
 import { useAccount } from "@/lib/account/store";
 import { type GithubStatus, connectUrl, githubApi } from "@/lib/github/api";
+import { type GDriveStatus, connectUrl as gdriveConnectUrl, gdriveApi } from "@/lib/gdrive/api";
 import { useCloud } from "@/lib/sync/hooks";
 import { Card } from "@/components/site/AppShell";
 import { SettingsRow } from "./SettingsRow";
@@ -16,10 +17,15 @@ export function ConnectionsSection({ userId }: { userId: string }) {
   const [picker, setPicker] = useState(false);
   const [images, setImages] = useState(false);
   const [github, setGithub] = useState<GithubStatus | null>(null);
+  const [gdrive, setGdrive] = useState<GDriveStatus | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [gdriveDisconnecting, setGdriveDisconnecting] = useState(false);
   useEffect(() => {
     if (account.githubPublish) githubApi.status().then(setGithub, () => setGithub(null));
   }, [account.githubPublish]);
+  useEffect(() => {
+    if (account.googleDrive) gdriveApi.status().then(setGdrive, () => setGdrive(null));
+  }, [account.googleDrive]);
 
   return (
     <section aria-label="Connections">
@@ -72,6 +78,44 @@ export function ConnectionsSection({ userId }: { userId: string }) {
               github?.available && (
                 <Button asChild variant="outline" size="sm">
                   <a href={connectUrl(false)}>Connect</a>
+                </Button>
+              )
+            )}
+          </SettingsRow>
+        )}
+        {account.googleDrive && (
+          <SettingsRow
+            title="Google Drive"
+            description={
+              gdrive?.connected
+                ? `Connected as ${gdrive.email}.`
+                : "Connect to import from and save drafts to Google Drive."
+            }
+          >
+            {gdrive?.connected ? (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={gdriveDisconnecting}
+                onClick={async () => {
+                  setGdriveDisconnecting(true);
+                  try {
+                    await gdriveApi.disconnect();
+                    setGdrive({ ...gdrive, connected: false });
+                    toast.success("Google Drive disconnected");
+                  } catch {
+                    toast.error("Couldn't disconnect Google Drive");
+                  } finally {
+                    setGdriveDisconnecting(false);
+                  }
+                }}
+              >
+                Disconnect
+              </Button>
+            ) : (
+              gdrive?.available && (
+                <Button asChild variant="outline" size="sm">
+                  <a href={gdriveConnectUrl()}>Connect</a>
                 </Button>
               )
             )}
