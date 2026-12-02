@@ -1,5 +1,5 @@
 // Save a draft to a chosen Google Drive directory, or re-save to the remembered file.
-import { Folder, ChevronRight, Save } from "lucide-react";
+import { Folder, ChevronRight, Save, Home } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -56,6 +56,7 @@ export function DriveSaveDialog({
       const r = await gdriveApi.files(listInput);
       setFiles(r.files.filter((f) => f.kind === "folder"));
       setCurrentFolder(folderId);
+      setCurrentFolderName(folderId === undefined ? "My Drive" : undefined);
     } catch {
       toast.error("Couldn't read Drive folder");
     } finally {
@@ -71,6 +72,7 @@ export function DriveSaveDialog({
       setFiles([]);
       setBreadcrumbs([]);
       setCurrentFolder(undefined);
+      setCurrentFolderName(undefined);
       setFileName(defaultFileName);
       return;
     }
@@ -82,6 +84,7 @@ export function DriveSaveDialog({
     // If a folder is pre-filled (from import), use it directly without browsing.
     if (initialFolderId) {
       setCurrentFolder(initialFolderId);
+      setCurrentFolderName(initialFolderId === "root" ? "My Drive" : undefined);
       setShowFolderPicker(false);
       hasKnownDestination.current = true;
       return;
@@ -112,6 +115,14 @@ export function DriveSaveDialog({
   const chooseDifferentLocation = () => {
     setShowFolderPicker(true);
     setCurrentFolder(undefined);
+    setCurrentFolderName(undefined);
+    void listFolder(undefined);
+  };
+
+  const selectRoot = () => {
+    setCurrentFolder(undefined);
+    setCurrentFolderName("My Drive");
+    setBreadcrumbs([]);
     void listFolder(undefined);
   };
 
@@ -129,16 +140,20 @@ export function DriveSaveDialog({
   const save = async () => {
     setSaving(true);
     try {
-      if (currentFolder === undefined) {
-        toast.error("Choose a folder first");
-        return;
-      }
-      const created = await gdriveApi.uploadFile({
+      const uploadInput: {
+        documentId: string;
+        content: string;
+        folderId?: string;
+        fileName: string;
+      } = {
         documentId,
         content,
-        folderId: currentFolder,
         fileName,
-      });
+      };
+      if (currentFolder !== undefined) {
+        uploadInput.folderId = currentFolder;
+      }
+      const created = await gdriveApi.uploadFile(uploadInput);
       toast.success(`Saved to Drive as “${created.fileName}”`);
       onOpenChange(false);
       onSaved?.();
@@ -186,6 +201,17 @@ export function DriveSaveDialog({
             // Folder picker UI.
             <div>
               <div className="flex items-center gap-2 mb-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={selectRoot}
+                  disabled={loading}
+                  className={
+                    currentFolder === undefined ? "bg-accent text-accent-foreground" : undefined
+                  }
+                >
+                  <Home className="size-4" /> My Drive
+                </Button>
                 {breadcrumbs.length > 0 && (
                   <Button variant="ghost" size="sm" onClick={goBack} disabled={loading}>
                     <ChevronRight className="size-4 rotate-180" /> Back
@@ -222,8 +248,12 @@ export function DriveSaveDialog({
                     No folders here.
                   </div>
                 )}
+                {loading && (
+                  <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+                    Loading…
+                  </div>
+                )}
               </div>
-              {loading && <div className="text-xs text-muted-foreground">Loading…</div>}
             </div>
           )}
         </div>
@@ -231,12 +261,7 @@ export function DriveSaveDialog({
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button
-            size="sm"
-            loading={saving}
-            disabled={!currentFolder || saving || !fileName.trim()}
-            onClick={save}
-          >
+          <Button size="sm" loading={saving} disabled={saving || !fileName.trim()} onClick={save}>
             <Save className="size-4 mr-2" /> Save
           </Button>
         </DialogFooter>

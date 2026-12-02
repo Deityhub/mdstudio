@@ -334,7 +334,8 @@ export const uploadHandler = (request: Request) =>
     const documentId =
       typeof body?.["documentId"] === "string" ? (body["documentId"] as string) : null;
     const content = typeof body?.["content"] === "string" ? (body["content"] as string) : null;
-    const folderId = typeof body?.["folderId"] === "string" ? (body["folderId"] as string) : null;
+    const folderId =
+      typeof body?.["folderId"] === "string" ? (body["folderId"] as string) : undefined;
     const fileName = typeof body?.["fileName"] === "string" ? (body["fileName"] as string) : null;
     if (!documentId || content === null) return json({ error: "invalid" }, 400);
 
@@ -348,9 +349,13 @@ export const uploadHandler = (request: Request) =>
       .where(eq(googleDriveDestinations.documentId, documentId));
     if (dest) {
       // If the user chose a different folder, move the file in Drive via addParents/removeParents.
-      const newFolderId = folderId && folderId !== dest.folderId ? folderId : dest.folderId;
-      const addParents = newFolderId !== dest.folderId ? newFolderId : undefined;
-      const removeParents = newFolderId !== dest.folderId ? dest.folderId : undefined;
+      const newFolderId = folderId;
+      const addParents =
+        folderId !== undefined && folderId !== dest.folderId ? folderId : undefined;
+      const removeParents =
+        folderId === undefined || (folderId !== undefined && folderId !== dest.folderId)
+          ? dest.folderId
+          : undefined;
       const updated = await driveCall(
         db,
         { key: cfg.key, userId: user.id, app: cfg.app },
@@ -368,8 +373,8 @@ export const uploadHandler = (request: Request) =>
       if (!updated) return json({ error: "drive_failed" }, 502);
       let newFolderName = dest.folderName;
       if (newFolderId !== dest.folderId) {
-        newFolderName = newFolderId === "root" ? "My Drive" : newFolderId;
-        if (newFolderId !== "root") {
+        newFolderName = newFolderId === undefined ? "My Drive" : newFolderId;
+        if (newFolderId !== undefined) {
           const folderMeta = await driveCall(
             db,
             { key: cfg.key, userId: user.id, app: cfg.app },
@@ -384,11 +389,11 @@ export const uploadHandler = (request: Request) =>
         user.id,
         documentId,
         dest.driveFileId,
-        newFolderId,
         newFolderName,
         dest.fileName,
         dest.webViewLink,
         now,
+        newFolderId,
       );
       return json({
         result: {
@@ -400,11 +405,11 @@ export const uploadHandler = (request: Request) =>
     }
 
     // New save into a chosen folder: check for a name collision first.
-    if (!folderId || !fileName) return json({ error: "no_destination" }, 409);
+    if (!fileName) return json({ error: "no_destination" }, 409);
 
     // Look up the actual folder name for the destination record.
-    let folderNameForNew = folderId === "root" ? "My Drive" : folderId;
-    if (folderId !== "root") {
+    let folderNameForNew = folderId === undefined ? "My Drive" : folderId;
+    if (folderId !== undefined) {
       const folderMeta = await driveCall(
         db,
         { key: cfg.key, userId: user.id, app: cfg.app },
@@ -418,7 +423,7 @@ export const uploadHandler = (request: Request) =>
       { key: cfg.key, userId: user.id, app: cfg.app },
       (accessToken) =>
         listFiles(accessToken, fetch, cfg.urls, {
-          folderId,
+          ...(folderId !== undefined ? { folderId } : {}),
           q: `name = '${fileName.replace(/'/g, "\\'")}' and trashed = false`,
         }),
     );
@@ -440,7 +445,11 @@ export const uploadHandler = (request: Request) =>
       db,
       { key: cfg.key, userId: user.id, app: cfg.app },
       (accessToken) =>
-        createFile(accessToken, fetch, cfg.urls, { folderId, name: fileName, body: content }),
+        createFile(accessToken, fetch, cfg.urls, {
+          ...(folderId !== undefined ? { folderId } : {}),
+          name: fileName,
+          body: content,
+        }),
     );
     if (!created) return json({ error: "drive_failed" }, 502);
     await upsertDestination(
@@ -449,11 +458,11 @@ export const uploadHandler = (request: Request) =>
       user.id,
       documentId,
       created.id,
-      folderId,
       folderNameForNew,
       fileName,
       created.webViewLink,
       now,
+      folderId,
     );
     return json({
       result: { driveFileId: created.id, webViewLink: created.webViewLink, fileName },
@@ -466,11 +475,11 @@ async function upsertDestination(
   userId: string,
   documentId: string,
   driveFileId: string,
-  folderId: string,
   folderName: string,
   fileName: string,
   webViewLink: string,
   savedAt: number,
+  folderId?: string,
 ) {
   await db
     .insert(googleDriveDestinations)
@@ -478,7 +487,7 @@ async function upsertDestination(
       userId,
       documentId,
       driveFileId,
-      folderId,
+      folderId: folderId ?? "root",
       folderName,
       fileName,
       webViewLink,

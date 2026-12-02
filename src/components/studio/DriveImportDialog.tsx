@@ -44,6 +44,12 @@ export function DriveImportDialog({
       const listInput: { folderId?: string; orderBy: string } = { orderBy: "folder,name" };
       if (folderId) listInput.folderId = folderId;
       const r = await gdriveApi.files(listInput);
+      console.error(
+        "[gdrive] import: listFolder result=",
+        r.files.map((f) => ({ id: f.id, name: f.name, kind: f.kind })),
+        "folderId=",
+        folderId,
+      );
       setFiles(
         r.files.filter((f) => f.kind === "folder" || /\.md|\.markdown|\.txt$/i.test(f.name)),
       );
@@ -150,7 +156,6 @@ export function DriveImportDialog({
             <span className="text-xs font-medium text-muted-foreground">
               {files.length} item(s)
             </span>
-            {loading && <span className="text-xs text-muted-foreground">Loading…</span>}
           </div>
           <div className="space-y-1">
             {files.map((f) => (
@@ -165,22 +170,29 @@ export function DriveImportDialog({
                   <FileText className="size-4 text-muted-foreground" />
                 )}
                 <span className="flex-1 min-w-0 truncate">{f.name}</span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggle(f.id);
-                  }}
-                  className="shrink-0 p-1 rounded hover:bg-accent"
-                  aria-label={selected.has(f.id) ? "Deselect" : "Select"}
-                >
-                  {selected.has(f.id) ? (
-                    <DriveIcon className="size-4" />
-                  ) : (
-                    <CircleSelect className="size-4" />
-                  )}
-                </button>
+                {f.kind !== "folder" && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggle(f.id);
+                    }}
+                    className="shrink-0 p-1 rounded hover:bg-accent"
+                    aria-label={selected.has(f.id) ? "Deselect" : "Select"}
+                  >
+                    {selected.has(f.id) ? (
+                      <DriveIcon className="size-4" />
+                    ) : (
+                      <CircleSelect className="size-4" />
+                    )}
+                  </button>
+                )}
               </div>
             ))}
+            {loading && (
+              <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+                Loading…
+              </div>
+            )}
             {files.length === 0 && !loading && (
               <div className="text-center py-8 text-sm text-muted-foreground">
                 No importable Markdown files here.

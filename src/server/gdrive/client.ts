@@ -222,7 +222,7 @@ export async function createFile(
   accessToken: string,
   fetchFn: typeof fetch,
   urls: GDriveUrls,
-  input: { folderId: string; name: string; body: string },
+  input: { folderId?: string; name: string; body: string },
 ): Promise<{ id: string; webViewLink: string } | null> {
   // Step 1: create the file metadata (name + parent folder).
   const meta = await fetchFn(`${urls.api}/files`, {
@@ -232,7 +232,10 @@ export async function createFile(
       accept: "application/json",
       "content-type": "application/json",
     },
-    body: JSON.stringify({ name: input.name, parents: [input.folderId] }),
+    body: JSON.stringify({
+      name: input.name,
+      ...(input.folderId ? { parents: [input.folderId] } : {}),
+    }),
   });
   if (!meta.ok) return null;
   const createdMeta = (await meta.json()) as { id?: unknown; webViewLink?: unknown };
