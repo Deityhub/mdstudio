@@ -52,12 +52,14 @@ export const gdriveApi = {
   files: async (params?: {
     folderId?: string;
     pageToken?: string;
+    pageSize?: number;
     q?: string;
     orderBy?: string;
   }) => {
     const search = new URLSearchParams();
     if (params?.folderId) search.set("folderId", params.folderId);
     if (params?.pageToken) search.set("pageToken", params.pageToken);
+    if (params?.pageSize) search.set("pageSize", String(params.pageSize));
     if (params?.q) search.set("q", params.q);
     if (params?.orderBy) search.set("orderBy", params.orderBy);
     const path = `/api/gdrive/files${search.toString() ? `?${search}` : ""}`;

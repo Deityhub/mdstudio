@@ -117,7 +117,6 @@ export async function listFiles(
   fetchFn: typeof fetch,
   urls: GDriveUrls,
   input: {
-    folderId?: string;
     pageToken?: string;
     pageSize?: number;
     q?: string;
@@ -127,7 +126,6 @@ export async function listFiles(
   const pageSize = input.pageSize ?? 100;
   const params = new URLSearchParams({
     fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,iconLink)",
-    ...(input.folderId && { q: `'${input.folderId}' in parents and trashed = false` }),
     ...(input.pageToken && { pageToken: input.pageToken }),
     ...(pageSize && { pageSize: String(pageSize) }),
     ...(input.q && { q: input.q }),

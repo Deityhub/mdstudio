@@ -187,25 +187,19 @@ export const filesHandler = (request: Request) =>
   withVerifiedUser(request, async (user, db) => {
     const cfg = await setup(request);
     if (!cfg) return json({ error: "feature_unavailable" }, 403);
-    const folderId = new URL(request.url).searchParams.get("folderId") ?? "root";
     const pageToken = new URL(request.url).searchParams.get("pageToken") ?? undefined;
     const pageSize = new URL(request.url).searchParams.get("pageSize");
+    const q = new URL(request.url).searchParams.get("q") ?? undefined;
     const orderBy = new URL(request.url).searchParams.get("orderBy") ?? undefined;
     const listInput: {
-      folderId?: string;
       pageToken?: string;
       pageSize?: number;
       q?: string;
       orderBy: string;
     } = {
       orderBy: orderBy || "folder,name",
+      ...(q && { q }),
     };
-    if (folderId === "root") {
-      // Explicitly list files in My Drive root so root .md files surface reliably.
-      listInput.q = "'root' in parents and trashed = false";
-    } else if (folderId) {
-      listInput.folderId = folderId;
-    }
     if (pageToken) listInput.pageToken = pageToken;
     if (pageSize) listInput.pageSize = Number(pageSize);
     const r = await driveCall(db, { key: cfg.key, userId: user.id, app: cfg.app }, (accessToken) =>

@@ -1,6 +1,6 @@
 // Import one or more Markdown files from Google Drive into local drafts.
 import { ExternalLink as DriveIcon, Folder, FileText, ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -17,6 +17,12 @@ import { gdriveApi, type ImportResult, type GDriveFile } from "@/lib/gdrive/api"
 import { gdriveFileCache } from "@/lib/gdrive/fileCache";
 import { toast } from "sonner";
 
+const PAGE_SIZE = 50;
+
+// Drive API query: folders + markdown/text files, not trashed.
+const IMPORT_Q =
+  "mimeType = 'application/vnd.google-apps.folder' or name contains '.md' or name contains '.markdown' or name contains '.txt'";
+
 export function DriveImportDialog({
   open,
   onOpenChange,
@@ -28,54 +34,84 @@ export function DriveImportDialog({
   const [breadcrumbs, setBreadcrumbs] = useState<{ id: string; name: string }[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [initialLoadComplete, setInitialLoadComplete] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  // Refs to avoid stale closures in the IntersectionObserver callback.
+  const pageTokenRef = useRef<string | undefined>(undefined);
+  const isFetchingRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
       setFiles([]);
       setSelected(new Set());
       setBreadcrumbs([]);
+      pageTokenRef.current = undefined;
+      setInitialLoadComplete(false);
       return;
     }
     void listFolder(undefined);
   }, [open]);
 
-  const listFolder = useCallback(async (folderId: string | undefined) => {
-    setLoading(true);
-    setFiles([]); // clear stale list so the loading indicator shows instead of old content
-    try {
-      const cached = gdriveFileCache.get(folderId);
-      if (cached) {
-        setFiles(
-          cached.files.filter((f) => f.kind === "folder" || /\.md|\.markdown|\.txt$/i.test(f.name)),
-        );
-        setLoading(false);
-        return;
+  const listFolder = useCallback(
+    async (folderId: string | undefined, pageToken?: string, append = false) => {
+      if (isFetchingRef.current) return;
+      isFetchingRef.current = true;
+
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setFiles([]);
       }
 
-      const listInput: { folderId?: string; orderBy: string } = { orderBy: "folder,name" };
-      if (folderId) listInput.folderId = folderId;
-      const r = await gdriveApi.files(listInput);
-      const filtered = r.files.filter(
-        (f) => f.kind === "folder" || /\.md|\.markdown|\.txt$/i.test(f.name),
-      );
-      setFiles(filtered);
-      gdriveFileCache.set(folderId, r.files);
-    } catch {
-      toast.error("Couldn't read Drive folder");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      try {
+        const cacheKey = folderId ?? "root";
+        const cached = gdriveFileCache.get(cacheKey);
+        const baseFiles = append ? files : (cached?.files ?? []);
+
+        const q = folderId
+          ? `'${folderId}' in parents and trashed = false and (${IMPORT_Q})`
+          : `'root' in parents and trashed = false and (${IMPORT_Q})`;
+
+        const listInput: { pageToken?: string; pageSize?: number; q?: string; orderBy: string } = {
+          orderBy: "folder,name",
+          pageSize: PAGE_SIZE,
+          q,
+        };
+        if (pageToken) listInput.pageToken = pageToken;
+        const r = await gdriveApi.files(listInput);
+
+        const combinedRaw = append ? [...baseFiles, ...r.files] : r.files;
+        gdriveFileCache.set(cacheKey, combinedRaw);
+
+        setFiles(combinedRaw);
+        pageTokenRef.current = r.nextPageToken;
+        setInitialLoadComplete(true);
+      } catch {
+        toast.error("Couldn't read Drive folder");
+      } finally {
+        isFetchingRef.current = false;
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [files],
+  );
 
   const openFolder = async (file: GDriveFile) => {
     setBreadcrumbs((bs) => [...bs, { id: file.id, name: file.name }]);
+    pageTokenRef.current = undefined;
     await listFolder(file.id);
   };
 
   const goBack = async () => {
     const next = breadcrumbs.slice(0, -1);
     setBreadcrumbs(next);
+    pageTokenRef.current = undefined;
     await listFolder(next.at(-1)?.id);
   };
 
@@ -136,7 +172,7 @@ export function DriveImportDialog({
 
   // Breadcrumbs: max 4 folder names shown. When more than 4 levels are
   // navigated, collapse the earlier ones into "…" near the back button and
-  // keep only the last three folder names.
+  // keep only the last four folder names.
   const allBreadcrumbItems: Array<{ id: string | undefined; name: string }> = [
     { id: undefined, name: "My Drive" },
     ...breadcrumbs,
@@ -155,6 +191,50 @@ export function DriveImportDialog({
           })),
         ];
 
+  // Infinite scroll: load next page when the sentinel at the bottom becomes visible.
+  // Only set up the observer after the initial listFolder has populated pageTokenRef.current,
+  // otherwise the first intersection fires before pageTokenRef is set and never re-fires.
+  useEffect(() => {
+    if (!open || !initialLoadComplete) return;
+
+    let observer: IntersectionObserver | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const setup = () => {
+      const container = scrollContainerRef.current;
+      const sentinel = sentinelRef.current;
+      if (!container || !sentinel) {
+        timer = setTimeout(setup, 50);
+        return;
+      }
+
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (
+              entry.isIntersecting &&
+              pageTokenRef.current !== undefined &&
+              !isFetchingRef.current
+            ) {
+              const token = pageTokenRef.current;
+              void listFolder(undefined, token, true);
+            }
+          }
+        },
+        { root: container, threshold: 1.0 },
+      );
+
+      observer.observe(sentinel);
+    };
+
+    setup();
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [open, listFolder, initialLoadComplete]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-160 sm:max-h-[70vh] flex flex-col">
@@ -162,7 +242,7 @@ export function DriveImportDialog({
           <DialogTitle>Import from Google Drive</DialogTitle>
           <DialogDescription>Choose Markdown files to import as new drafts.</DialogDescription>
         </DialogHeader>
-        <div className="flex-1 overflow-auto border-b border-border p-4">
+        <div ref={scrollContainerRef} className="flex-1 overflow-auto border-b border-border p-4">
           <div className="flex items-center gap-2 mb-4">
             {breadcrumbs.length > 0 && (
               <Button className="pl-0" variant="link" size="sm" onClick={goBack} disabled={loading}>
@@ -191,6 +271,7 @@ export function DriveImportDialog({
                       <button
                         onClick={() => {
                           setBreadcrumbs([]);
+                          pageTokenRef.current = undefined;
                           void listFolder(undefined);
                         }}
                         className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
@@ -210,6 +291,7 @@ export function DriveImportDialog({
                           <button
                             onClick={() => {
                               setBreadcrumbs(breadcrumbs.slice(0, index));
+                              pageTokenRef.current = undefined;
                               void listFolder(breadcrumbs[index - 1]?.id);
                             }}
                             className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
@@ -261,12 +343,18 @@ export function DriveImportDialog({
                 </div>
               );
             })}
+            <div ref={sentinelRef} />
             {loading && (
               <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
                 Loading…
               </div>
             )}
-            {files.length === 0 && !loading && (
+            {loadingMore && (
+              <div className="flex items-center justify-center py-2 text-xs text-muted-foreground">
+                loading more files…
+              </div>
+            )}
+            {files.length === 0 && !loading && !loadingMore && (
               <div className="text-center py-8 text-sm text-muted-foreground">
                 No importable Markdown files here.
               </div>
@@ -300,7 +388,7 @@ function CircleSelect({ className }: { className: string }) {
       viewBox="0 0 24 24"
       aria-hidden="true"
     >
-      <circle cx="12" cy="12" r="3" strokeWidth="1.5" />
+      <circle cx={12} cy={12} r={3} strokeWidth={1.5} />
     </svg>
   );
 }

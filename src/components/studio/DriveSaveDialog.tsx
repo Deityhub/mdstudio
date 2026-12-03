@@ -18,6 +18,11 @@ import { gdriveApi, type GDriveFile } from "@/lib/gdrive/api";
 import { gdriveFileCache } from "@/lib/gdrive/fileCache";
 import { toast } from "sonner";
 
+const PAGE_SIZE = 50;
+
+// Drive API query: folders only, not trashed.
+const FOLDER_Q = "mimeType = 'application/vnd.google-apps.folder'";
+
 export function DriveSaveDialog({
   open,
   onOpenChange,
@@ -45,37 +50,71 @@ export function DriveSaveDialog({
   const [currentFolderName, setCurrentFolderName] = useState<string | undefined>(undefined);
   const [fileName, setFileName] = useState(defaultFileName);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const firstOpen = useRef(true);
   const hasKnownDestination = useRef(false);
+  const filesRef = useRef<GDriveFile[]>([]);
+  const [initialLoadComplete, setInitialLoadComplete] = useState(false);
 
-  const listFolder = useCallback(async (folderId: string | undefined) => {
-    setLoading(true);
-    setFiles([]); // clear stale list so the loading indicator shows instead of old content
-    try {
-      const cached = gdriveFileCache.get(folderId);
-      if (cached) {
-        setFiles(cached.files.filter((f) => f.kind === "folder"));
-        setCurrentFolder(folderId);
-        setCurrentFolderName(folderId === undefined ? "My Drive" : undefined);
-        setLoading(false);
-        return;
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const pageTokenRef = useRef<string | undefined>(undefined);
+  const isFetchingRef = useRef(false);
+
+  const listFolder = useCallback(
+    async (folderId: string | undefined, pageToken?: string, append = false) => {
+      if (isFetchingRef.current) return;
+      isFetchingRef.current = true;
+
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setFiles([]);
       }
 
-      const listInput: { folderId?: string; orderBy: string } = { orderBy: "folder,name" };
-      if (folderId) listInput.folderId = folderId;
-      const r = await gdriveApi.files(listInput);
-      setFiles(r.files.filter((f) => f.kind === "folder"));
-      setCurrentFolder(folderId);
-      setCurrentFolderName(folderId === undefined ? "My Drive" : undefined);
-      gdriveFileCache.set(folderId, r.files);
-    } catch {
-      toast.error("Couldn't read Drive folder");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      try {
+        const cacheKey = folderId ?? "root";
+        const cached = gdriveFileCache.get(cacheKey);
+        const baseFiles = append ? filesRef.current : (cached?.files ?? []);
+
+        const q = folderId
+          ? `'${folderId}' in parents and trashed = false and (${FOLDER_Q})`
+          : `'root' in parents and trashed = false and (${FOLDER_Q})`;
+
+        const listInput: { pageToken?: string; pageSize?: number; q?: string; orderBy: string } = {
+          orderBy: "folder,name",
+          pageSize: PAGE_SIZE,
+          q,
+        };
+        if (pageToken) listInput.pageToken = pageToken;
+        const r = await gdriveApi.files(listInput);
+
+        const combinedRaw = append ? [...baseFiles, ...r.files] : r.files;
+        gdriveFileCache.set(cacheKey, combinedRaw);
+
+        setFiles(combinedRaw);
+        setCurrentFolder(folderId);
+        setCurrentFolderName(folderId === undefined ? "My Drive" : undefined);
+        pageTokenRef.current = r.nextPageToken;
+        setInitialLoadComplete(true);
+      } catch {
+        toast.error("Couldn't read Drive folder");
+      } finally {
+        isFetchingRef.current = false;
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [],
+  );
+
+  // Keep filesRef in sync so listFolder (which has stable deps) can read current files.
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
 
   useEffect(() => {
     if (!open) {
@@ -86,6 +125,8 @@ export function DriveSaveDialog({
       setBreadcrumbs([]);
       setCurrentFolder(undefined);
       setCurrentFolderName(undefined);
+      pageTokenRef.current = undefined;
+      setInitialLoadComplete(false);
       setFileName(defaultFileName);
       return;
     }
@@ -123,12 +164,13 @@ export function DriveSaveDialog({
       setShowFolderPicker(true);
       void listFolder(undefined);
     }
-  }, [open, documentId, initialFolderId, initialFileName, defaultFileName, listFolder]);
+  }, [open, documentId, initialFolderId, initialFileName, defaultFileName]);
 
   const chooseDifferentLocation = () => {
     setShowFolderPicker(true);
     setCurrentFolder(undefined);
     setCurrentFolderName(undefined);
+    pageTokenRef.current = undefined;
     void listFolder(undefined);
   };
 
@@ -136,17 +178,20 @@ export function DriveSaveDialog({
     setCurrentFolder(undefined);
     setCurrentFolderName("My Drive");
     setBreadcrumbs([]);
+    pageTokenRef.current = undefined;
     void listFolder(undefined);
   };
 
   const openFolder = async (file: GDriveFile) => {
     setBreadcrumbs((bs) => [...bs, { id: file.id, name: file.name }]);
+    pageTokenRef.current = undefined;
     await listFolder(file.id);
   };
 
   const goBack = async () => {
     const next = breadcrumbs.slice(0, -1);
     setBreadcrumbs(next);
+    pageTokenRef.current = undefined;
     await listFolder(next.at(-1)?.id);
   };
 
@@ -182,7 +227,7 @@ export function DriveSaveDialog({
 
   // Breadcrumbs: max 4 folder names shown. When more than 4 levels are
   // navigated, collapse the earlier ones into "…" near the back button and
-  // keep only the last three folder names.
+  // keep only the last four folder names.
   const allBreadcrumbItems: Array<{ id: string; name: string }> = breadcrumbs;
   const visibleBreadcrumbs: Array<
     { index: number; item: { id: string; name: string } } | "ellipsis"
@@ -196,6 +241,50 @@ export function DriveSaveDialog({
             item,
           })),
         ];
+
+  // Infinite scroll: load next page when the sentinel at the bottom becomes visible.
+  // Only set up the observer after the initial listFolder has populated pageTokenRef.current,
+  // otherwise the first intersection fires before pageTokenRef is set and never re-fires.
+  useEffect(() => {
+    if (!open || !initialLoadComplete) return;
+
+    let observer: IntersectionObserver | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const setup = () => {
+      const container = scrollContainerRef.current;
+      const sentinel = sentinelRef.current;
+      if (!container || !sentinel) {
+        timer = setTimeout(setup, 50);
+        return;
+      }
+
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (
+              entry.isIntersecting &&
+              pageTokenRef.current !== undefined &&
+              !isFetchingRef.current
+            ) {
+              const token = pageTokenRef.current;
+              void listFolder(undefined, token, true);
+            }
+          }
+        },
+        { root: container, threshold: 1.0 },
+      );
+
+      observer.observe(sentinel);
+    };
+
+    setup();
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [open, listFolder, initialLoadComplete]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -286,6 +375,7 @@ export function DriveSaveDialog({
                               <button
                                 onClick={() => {
                                   setBreadcrumbs(breadcrumbs.slice(0, index + 1));
+                                  pageTokenRef.current = undefined;
                                   void listFolder(breadcrumbs[index]!.id);
                                 }}
                                 className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
@@ -301,7 +391,7 @@ export function DriveSaveDialog({
                   })}
                 </div>
               </div>
-              <div className="space-y-1">
+              <div ref={scrollContainerRef} className="space-y-1 max-h-[40vh] overflow-y-auto">
                 {files.map((f) => (
                   <div
                     key={f.id}
@@ -312,7 +402,8 @@ export function DriveSaveDialog({
                     <span className="flex-1 min-w-0 truncate">{f.name}</span>
                   </div>
                 ))}
-                {files.length === 0 && !loading && (
+                <div ref={sentinelRef} />
+                {files.length === 0 && !loading && !loadingMore && (
                   <div className="text-center py-8 text-sm text-muted-foreground">
                     No folders here.
                   </div>
@@ -320,6 +411,11 @@ export function DriveSaveDialog({
                 {loading && (
                   <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
                     Loading…
+                  </div>
+                )}
+                {loadingMore && (
+                  <div className="flex items-center justify-center py-2 text-xs text-muted-foreground">
+                    loading more files…
                   </div>
                 )}
               </div>
