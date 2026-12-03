@@ -273,10 +273,34 @@ export async function updateFile(
   body: string,
   addParents?: string,
   removeParents?: string,
+  name?: string,
 ): Promise<{ id: string } | null> {
+  // Update Drive metadata separately from the media body. This is needed to rename
+  // an existing file and to move it when the selected folder changes.
+  const metadata: { name?: string } = {};
+  if (name !== undefined) metadata.name = name;
+  const metadataParams = new URLSearchParams();
+  if (addParents) metadataParams.set("addParents", addParents);
+  if (removeParents) metadataParams.set("removeParents", removeParents);
+  const metadataQuery = metadataParams.toString();
+  if (Object.keys(metadata).length > 0 || metadataQuery) {
+    const metadataResponse = await fetchFn(
+      `${urls.api}/files/${encodeURIComponent(fileId)}${metadataQuery ? `?${metadataQuery}` : ""}`,
+      {
+        method: "PATCH",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(metadata),
+      },
+    );
+    if (!metadataResponse.ok) return null;
+  }
+
   const params = new URLSearchParams({ uploadType: "media" });
-  if (addParents) params.set("addParents", addParents);
-  if (removeParents) params.set("removeParents", removeParents);
+
   const res = await fetchFn(
     `${urls.api.replace("/drive/v3", "/upload/drive/v3")}/files/${encodeURIComponent(fileId)}?${params}`,
     {

@@ -43,6 +43,9 @@ export function DriveImportDialog({
   // Refs to avoid stale closures in the IntersectionObserver callback.
   const pageTokenRef = useRef<string | undefined>(undefined);
   const isFetchingRef = useRef(false);
+  // Folder whose listing pageTokenRef.current belongs to. Keep this in a ref so the
+  // IntersectionObserver can read it without relying on a stale render closure.
+  const activeFolderIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open) {
@@ -50,6 +53,7 @@ export function DriveImportDialog({
       setSelected(new Set());
       setBreadcrumbs([]);
       pageTokenRef.current = undefined;
+      activeFolderIdRef.current = undefined;
       setInitialLoadComplete(false);
       return;
     }
@@ -60,6 +64,8 @@ export function DriveImportDialog({
     async (folderId: string | undefined, pageToken?: string, append = false) => {
       if (isFetchingRef.current) return;
       isFetchingRef.current = true;
+
+      if (!append) activeFolderIdRef.current = folderId;
 
       if (append) {
         setLoadingMore(true);
@@ -217,7 +223,7 @@ export function DriveImportDialog({
               !isFetchingRef.current
             ) {
               const token = pageTokenRef.current;
-              void listFolder(undefined, token, true);
+              void listFolder(activeFolderIdRef.current, token, true);
             }
           }
         },

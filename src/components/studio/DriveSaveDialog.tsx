@@ -86,11 +86,15 @@ export function DriveSaveDialog({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const pageTokenRef = useRef<string | undefined>(undefined);
   const isFetchingRef = useRef(false);
+  // The folder whose page token is currently in pageTokenRef.
+  const activeFolderIdRef = useRef<string | undefined>(undefined);
 
   const listFolder = useCallback(
     async (folderId: string | undefined, pageToken?: string, append = false) => {
       if (isFetchingRef.current) return;
       isFetchingRef.current = true;
+
+      if (!append) activeFolderIdRef.current = folderId;
 
       if (append) {
         setLoadingMore(true);
@@ -150,6 +154,7 @@ export function DriveSaveDialog({
       setCurrentFolder(undefined);
       setCurrentFolderName(undefined);
       pageTokenRef.current = undefined;
+      activeFolderIdRef.current = undefined;
       setInitialLoadComplete(false);
       setFileName(defaultFileName);
       setCollisionFile(null);
@@ -163,6 +168,7 @@ export function DriveSaveDialog({
     // If a folder is pre-filled (from import), use it directly without browsing.
     if (initialFolderId) {
       setCurrentFolder(initialFolderId);
+      activeFolderIdRef.current = initialFolderId;
       setCurrentFolderName(initialFolderId === "root" ? "My Drive" : undefined);
       setShowFolderPicker(false);
       hasKnownDestination.current = true;
@@ -175,6 +181,7 @@ export function DriveSaveDialog({
         .destination(documentId)
         .then((dest) => {
           setCurrentFolder(dest.folderId);
+          activeFolderIdRef.current = dest.folderId;
           setCurrentFolderName(dest.folderName);
           setFileName(dest.fileName);
           setShowFolderPicker(false);
@@ -378,7 +385,7 @@ export function DriveSaveDialog({
               !isFetchingRef.current
             ) {
               const token = pageTokenRef.current;
-              void listFolder(undefined, token, true);
+              void listFolder(activeFolderIdRef.current, token, true);
             }
           }
         },

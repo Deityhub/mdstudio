@@ -353,6 +353,11 @@ async function importOne(
 
 export type UploadResult = { driveFileId: string; webViewLink: string; fileName: string };
 
+/** Escape a value embedded in a Google Drive API query string literal. */
+function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
 export const uploadHandler = (request: Request) =>
   withVerifiedUser(request, async (user, db) => {
     const cfg = await setup(request);
@@ -377,10 +382,23 @@ export const uploadHandler = (request: Request) =>
 
     // Explicit overwrite of an existing Drive file (user chose "overwrite" on name collision).
     if (overwriteFileId) {
+      const overwriteFileName = fileName?.trim();
+      if (!overwriteFileName) return json({ error: "invalid" }, 400);
+
       const updated = await driveCall(
         db,
         { key: cfg.key, userId: user.id, app: cfg.app },
-        (accessToken) => updateFile(accessToken, overwriteFileId, fetch, cfg.urls, content),
+        (accessToken) =>
+          updateFile(
+            accessToken,
+            overwriteFileId,
+            fetch,
+            cfg.urls,
+            content,
+            undefined,
+            undefined,
+            overwriteFileName,
+          ),
       );
       if (!updated) return json({ error: "drive_failed" }, 502);
       const folderNameForOverwrite = folderId === undefined ? "My Drive" : folderId;
@@ -397,7 +415,12 @@ export const uploadHandler = (request: Request) =>
       // silently overwrite it later without a name-collision prompt.
       await db
         .delete(googleDriveDestinations)
-        .where(eq(googleDriveDestinations.driveFileId, overwriteFileId));
+        .where(
+          and(
+            eq(googleDriveDestinations.driveFileId, overwriteFileId),
+            eq(googleDriveDestinations.userId, user.id),
+          ),
+        );
       await upsertDestination(
         db,
         cfg,
@@ -405,7 +428,7 @@ export const uploadHandler = (request: Request) =>
         documentId,
         overwriteFileId,
         resolvedFolderName,
-        fileName ?? "",
+        overwriteFileName,
         "",
         now,
         folderId,
@@ -414,7 +437,7 @@ export const uploadHandler = (request: Request) =>
         result: {
           driveFileId: overwriteFileId,
           webViewLink: "",
-          fileName: fileName ?? "",
+          fileName: overwriteFileName,
         },
       });
     }
@@ -431,6 +454,7 @@ export const uploadHandler = (request: Request) =>
         ),
       );
     if (dest) {
+      const destinationFileName = fileName?.trim() || dest.fileName;
       // If the user chose a different folder, move the file in Drive via addParents/removeParents.
       const newFolderId = folderId;
       const addParents =
@@ -451,6 +475,7 @@ export const uploadHandler = (request: Request) =>
             content,
             addParents,
             removeParents,
+            destinationFileName,
           ),
       );
       if (!updated) return json({ error: "drive_failed" }, 502);
@@ -473,7 +498,7 @@ export const uploadHandler = (request: Request) =>
         documentId,
         dest.driveFileId,
         newFolderName,
-        dest.fileName,
+        destinationFileName,
         dest.webViewLink,
         now,
         newFolderId,
@@ -482,7 +507,7 @@ export const uploadHandler = (request: Request) =>
         result: {
           driveFileId: dest.driveFileId,
           webViewLink: dest.webViewLink,
-          fileName: dest.fileName,
+          fileName: destinationFileName,
         },
       });
     }
@@ -507,7 +532,7 @@ export const uploadHandler = (request: Request) =>
       (accessToken) =>
         listFiles(accessToken, fetch, cfg.urls, {
           ...(folderId !== undefined ? { folderId } : {}),
-          q: `name = '${fileName.replace(/'/g, "\\'")}' and trashed = false`,
+          q: `'${escapeDriveQueryValue(folderId ?? "root")}' in parents and name = '${escapeDriveQueryValue(fileName)}' and trashed = false`,
         }),
     );
     const collision = existing?.files?.find((f) => f.name === fileName);
