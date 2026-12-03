@@ -23,7 +23,12 @@ async function send<T>(path: string, init?: RequestInit) {
     if (!(error instanceof HttpError)) throw error;
     if (error.status === 429) throw new DriveError("too_many");
     const known = CODES.find((c) => c === error.code);
-    throw new DriveError(known ?? "failed");
+    const existingFile =
+      known === "drive_name_collision" && error.body
+        ? (error.body as { existingFile?: { id: string; name: string; webViewLink: string } })
+            .existingFile
+        : undefined;
+    throw new DriveError(known ?? "failed", existingFile);
   }
 }
 
@@ -75,5 +80,11 @@ export const gdriveApi = {
     content: string;
     folderId?: string;
     fileName?: string;
+    overwriteFileId?: string;
   }) => (await send<{ result: UploadResult }>("/api/gdrive/upload", json("POST", input))).result,
+  removeDestination: (documentId: string) =>
+    send<{ ok: boolean; driveFileId?: string }>(
+      `/api/gdrive/destination/${encodeURIComponent(documentId)}`,
+      { method: "DELETE" },
+    ),
 };

@@ -380,7 +380,7 @@ export const googleDriveDestinations = sqliteTable(
     savedAt: integer("saved_at").notNull(),
   },
   (t) => [
-    uniqueIndex("google_drive_destinations_document").on(t.documentId),
+    uniqueIndex("google_drive_destinations_document").on(t.documentId, t.userId),
     index("idx_google_drive_destinations_user").on(t.userId),
   ],
 );

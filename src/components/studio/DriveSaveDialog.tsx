@@ -16,12 +16,31 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { gdriveApi, type GDriveFile } from "@/lib/gdrive/api";
 import { gdriveFileCache } from "@/lib/gdrive/fileCache";
+import { DriveError } from "@/lib/gdrive/protocol";
 import { toast } from "sonner";
 
 const PAGE_SIZE = 50;
 
 // Drive API query: folders only, not trashed.
 const FOLDER_Q = "mimeType = 'application/vnd.google-apps.folder'";
+
+/** User-facing message for a Drive error code. */
+function driveErrorMessage(error: DriveError): string {
+  switch (error.code) {
+    case "too_many":
+      return "Too many Drive requests. Try again in a little while.";
+    case "drive_not_connected":
+      return "Google Drive isn't connected.";
+    case "drive_quota":
+      return "Google Drive storage is full.";
+    case "drive_not_found":
+      return "File not found on Google Drive.";
+    case "drive_failed":
+      return "Google Drive request failed.";
+    default:
+      return "Save to Drive didn't complete.";
+  }
+}
 
 export function DriveSaveDialog({
   open,
@@ -57,6 +76,11 @@ export function DriveSaveDialog({
   const hasKnownDestination = useRef(false);
   const filesRef = useRef<GDriveFile[]>([]);
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
+  const [collisionFile, setCollisionFile] = useState<{
+    id: string;
+    name: string;
+    webViewLink: string;
+  } | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -128,6 +152,7 @@ export function DriveSaveDialog({
       pageTokenRef.current = undefined;
       setInitialLoadComplete(false);
       setFileName(defaultFileName);
+      setCollisionFile(null);
       return;
     }
     if (firstOpen.current) {
@@ -158,10 +183,18 @@ export function DriveSaveDialog({
         .catch(() => {
           // No existing destination: show the folder picker.
           setShowFolderPicker(true);
+          setCurrentFolder(undefined);
+          setCurrentFolderName(undefined);
+          hasKnownDestination.current = false;
+          pageTokenRef.current = undefined;
           void listFolder(undefined);
         });
     } else {
       setShowFolderPicker(true);
+      setCurrentFolder(undefined);
+      setCurrentFolderName(undefined);
+      hasKnownDestination.current = false;
+      pageTokenRef.current = undefined;
       void listFolder(undefined);
     }
   }, [open, documentId, initialFolderId, initialFileName, defaultFileName]);
@@ -203,6 +236,7 @@ export function DriveSaveDialog({
         content: string;
         folderId?: string;
         fileName: string;
+        overwriteFileId?: string;
       } = {
         documentId,
         content,
@@ -215,8 +249,84 @@ export function DriveSaveDialog({
       toast.success(`Saved to Drive as “${created.fileName}”`);
       onOpenChange(false);
       onSaved?.();
-    } catch {
-      toast.error("Save to Drive didn't complete");
+    } catch (error) {
+      if (
+        error instanceof DriveError &&
+        error.code === "drive_name_collision" &&
+        error.existingFile
+      ) {
+        setCollisionFile(error.existingFile);
+        return;
+      }
+      toast.error(
+        error instanceof DriveError ? driveErrorMessage(error) : "Save to Drive didn't complete",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOverwrite = async () => {
+    if (!collisionFile) return;
+    setSaving(true);
+    try {
+      const uploadInput: {
+        documentId: string;
+        content: string;
+        folderId?: string;
+        fileName: string;
+        overwriteFileId: string;
+      } = {
+        documentId,
+        content,
+        fileName,
+        overwriteFileId: collisionFile.id,
+      };
+      if (currentFolder !== undefined) {
+        uploadInput.folderId = currentFolder;
+      }
+      const created = await gdriveApi.uploadFile(uploadInput);
+      setCollisionFile(null);
+      toast.success(`Saved to Drive as “${created.fileName}”`);
+      onOpenChange(false);
+      onSaved?.();
+    } catch (error) {
+      toast.error(
+        error instanceof DriveError ? driveErrorMessage(error) : "Save to Drive didn't complete",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAsCopy = async () => {
+    if (!collisionFile) return;
+    setSaving(true);
+    try {
+      const copyFileName = `copy of ${fileName}`;
+      const uploadInput: {
+        documentId: string;
+        content: string;
+        folderId?: string;
+        fileName: string;
+      } = {
+        documentId,
+        content,
+        fileName: copyFileName,
+      };
+      if (currentFolder !== undefined) {
+        uploadInput.folderId = currentFolder;
+      }
+      const created = await gdriveApi.uploadFile(uploadInput);
+      setCollisionFile(null);
+      setFileName(created.fileName);
+      toast.success(`Saved to Drive as “${created.fileName}”`);
+      onOpenChange(false);
+      onSaved?.();
+    } catch (error) {
+      toast.error(
+        error instanceof DriveError ? driveErrorMessage(error) : "Save to Drive didn't complete",
+      );
     } finally {
       setSaving(false);
     }
@@ -287,150 +397,186 @@ export function DriveSaveDialog({
   }, [open, listFolder, initialLoadComplete]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-160 sm:max-h-[70vh] flex flex-col">
-        <DialogHeader>
-          <DialogTitle>Save to Google Drive</DialogTitle>
-          <DialogDescription>Choose a Drive folder and file name for this draft.</DialogDescription>
-        </DialogHeader>
-        <div className="flex-1 overflow-y-auto p-4">
-          <div className="mb-4">
-            <Label>File name</Label>
-            <Input
-              value={fileName}
-              onChange={(e) => setFileName(e.target.value)}
-              disabled={saving}
-            />
-          </div>
-
-          {hasKnownDestination.current && !showFolderPicker ? (
-            // Show the known import location instead of browsing folders.
-            <div className="mb-4 p-3 rounded-lg bg-muted border border-border">
-              <div className="flex items-center gap-2 mb-2">
-                <Folder className="size-4 text-muted-foreground" />
-                <span className="text-sm font-medium">{currentFolderName ?? "My Drive"}</span>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={chooseDifferentLocation}
-                disabled={loading}
-              >
-                Choose different location
-              </Button>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-160 sm:max-h-[70vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle>Save to Google Drive</DialogTitle>
+            <DialogDescription>
+              Choose a Drive folder and file name for this draft.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex-1 overflow-y-auto p-4">
+            <div className="mb-4">
+              <Label>File name</Label>
+              <Input
+                value={fileName}
+                onChange={(e) => setFileName(e.target.value)}
+                disabled={saving}
+              />
             </div>
-          ) : (
-            // Folder picker UI.
-            <div>
-              <div className="flex items-center gap-2 mb-2">
+
+            {hasKnownDestination.current && !showFolderPicker ? (
+              // Show the known import location instead of browsing folders.
+              <div className="mb-4 p-3 rounded-lg bg-muted border border-border">
+                <div className="flex items-center gap-2 mb-2">
+                  <Folder className="size-4 text-muted-foreground" />
+                  <span className="text-sm font-medium">{currentFolderName ?? "My Drive"}</span>
+                </div>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={selectRoot}
+                  onClick={chooseDifferentLocation}
                   disabled={loading}
-                  className={
-                    currentFolder === undefined ? "bg-accent text-accent-foreground" : undefined
-                  }
                 >
-                  <Home className="size-4" /> My Drive
+                  Choose different location
                 </Button>
-                {breadcrumbs.length > 0 && (
+              </div>
+            ) : (
+              // Folder picker UI.
+              <div>
+                <div className="flex items-center gap-2 mb-2">
                   <Button
-                    className="pl-0"
-                    variant="link"
+                    variant="outline"
                     size="sm"
-                    onClick={goBack}
+                    onClick={selectRoot}
                     disabled={loading}
+                    className={
+                      currentFolder === undefined ? "bg-accent text-accent-foreground" : undefined
+                    }
                   >
-                    <ChevronRight className="size-4 rotate-180" /> Back
+                    <Home className="size-4" /> My Drive
                   </Button>
-                )}
-                <div className="flex items-center gap-1 max-w-full overflow-hidden">
-                  {visibleBreadcrumbs.map((entry, i) => {
-                    if (entry === "ellipsis") {
+                  {breadcrumbs.length > 0 && (
+                    <Button
+                      className="pl-0"
+                      variant="link"
+                      size="sm"
+                      onClick={goBack}
+                      disabled={loading}
+                    >
+                      <ChevronRight className="size-4 rotate-180" /> Back
+                    </Button>
+                  )}
+                  <div className="flex items-center gap-1 max-w-full overflow-hidden">
+                    {visibleBreadcrumbs.map((entry, i) => {
+                      if (entry === "ellipsis") {
+                        return (
+                          <span key={i} className="text-xs text-muted-foreground shrink-0">
+                            …
+                          </span>
+                        );
+                      }
+
+                      const { index, item } = entry;
+                      const isLast = index === allBreadcrumbItems.length - 1;
+                      const name = truncateName(item.name);
+
                       return (
-                        <span key={i} className="text-xs text-muted-foreground shrink-0">
-                          …
+                        <span key={i} className="text-xs text-muted-foreground flex items-center">
+                          {i > 0 && <ChevronRight className="size-3.5 shrink-0" />}
+                          {isLast ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="text-sm font-medium shrink-0 truncate">
+                                  {name}
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>{item.name}</TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  onClick={() => {
+                                    setBreadcrumbs(breadcrumbs.slice(0, index + 1));
+                                    pageTokenRef.current = undefined;
+                                    void listFolder(breadcrumbs[index]!.id);
+                                  }}
+                                  className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
+                                >
+                                  {name}
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>{item.name}</TooltipContent>
+                            </Tooltip>
+                          )}
                         </span>
                       );
-                    }
-
-                    const { index, item } = entry;
-                    const isLast = index === allBreadcrumbItems.length - 1;
-                    const name = truncateName(item.name);
-
-                    return (
-                      <span key={i} className="text-xs text-muted-foreground flex items-center">
-                        {i > 0 && <ChevronRight className="size-3.5 shrink-0" />}
-                        {isLast ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className="text-sm font-medium shrink-0 truncate">{name}</span>
-                            </TooltipTrigger>
-                            <TooltipContent>{item.name}</TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button
-                                onClick={() => {
-                                  setBreadcrumbs(breadcrumbs.slice(0, index + 1));
-                                  pageTokenRef.current = undefined;
-                                  void listFolder(breadcrumbs[index]!.id);
-                                }}
-                                className="text-sm underline underline-offset-4 hover:text-foreground shrink-0 truncate"
-                              >
-                                {name}
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent>{item.name}</TooltipContent>
-                          </Tooltip>
-                        )}
-                      </span>
-                    );
-                  })}
+                    })}
+                  </div>
+                </div>
+                <div ref={scrollContainerRef} className="space-y-1 max-h-[40vh] overflow-y-auto">
+                  {files.map((f) => (
+                    <div
+                      key={f.id}
+                      className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer select-none hover:bg-accent"
+                      onClick={() => void openFolder(f)}
+                    >
+                      <Folder className="size-4 text-muted-foreground" />
+                      <span className="flex-1 min-w-0 truncate">{f.name}</span>
+                    </div>
+                  ))}
+                  <div ref={sentinelRef} />
+                  {files.length === 0 && !loading && !loadingMore && (
+                    <div className="text-center py-8 text-sm text-muted-foreground">
+                      No folders here.
+                    </div>
+                  )}
+                  {loading && (
+                    <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+                      Loading…
+                    </div>
+                  )}
+                  {loadingMore && (
+                    <div className="flex items-center justify-center py-2 text-xs text-muted-foreground">
+                      loading more files…
+                    </div>
+                  )}
                 </div>
               </div>
-              <div ref={scrollContainerRef} className="space-y-1 max-h-[40vh] overflow-y-auto">
-                {files.map((f) => (
-                  <div
-                    key={f.id}
-                    className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer select-none hover:bg-accent"
-                    onClick={() => void openFolder(f)}
-                  >
-                    <Folder className="size-4 text-muted-foreground" />
-                    <span className="flex-1 min-w-0 truncate">{f.name}</span>
-                  </div>
-                ))}
-                <div ref={sentinelRef} />
-                {files.length === 0 && !loading && !loadingMore && (
-                  <div className="text-center py-8 text-sm text-muted-foreground">
-                    No folders here.
-                  </div>
-                )}
-                {loading && (
-                  <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                    Loading…
-                  </div>
-                )}
-                {loadingMore && (
-                  <div className="flex items-center justify-center py-2 text-xs text-muted-foreground">
-                    loading more files…
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button size="sm" loading={saving} disabled={saving || !fileName.trim()} onClick={save}>
-            <Save className="size-4 mr-2" /> Save
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" loading={saving} disabled={saving || !fileName.trim()} onClick={save}>
+              <Save className="size-4 mr-2" /> Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {collisionFile && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setCollisionFile(null);
+          }}
+        >
+          <DialogContent className="sm:max-w-90">
+            <DialogHeader>
+              <DialogTitle>File already exists</DialogTitle>
+              <DialogDescription>
+                “{collisionFile.name}” already exists in this Drive folder. What would you like to
+                do?
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={() => setCollisionFile(null)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" size="sm" loading={saving} onClick={handleOverwrite}>
+                Overwrite
+              </Button>
+              <Button size="sm" loading={saving} onClick={handleSaveAsCopy}>
+                Save as copy
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
   );
 }

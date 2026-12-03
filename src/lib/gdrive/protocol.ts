@@ -56,7 +56,10 @@ export type DriveErrorCode =
   | "failed";
 
 export class DriveError extends Error {
-  constructor(readonly code: DriveErrorCode) {
+  constructor(
+    readonly code: DriveErrorCode,
+    readonly existingFile?: { id: string; name: string; webViewLink: string },
+  ) {
     super(`Google Drive request failed (${code})`);
   }
 }

@@ -36,7 +36,7 @@ import {
   updateFile,
 } from "./client";
 import { connectGdrive, connectionStatus, disconnectGdrive, gdriveToken } from "./connect";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { googleDriveConnections, googleDriveDestinations } from "../../../infra/db/schema";
 
 const HOUR = 3_600_000;
@@ -233,9 +233,29 @@ export const destinationHandler = (request: Request, documentId: string) =>
         webViewLink: googleDriveDestinations.webViewLink,
       })
       .from(googleDriveDestinations)
-      .where(eq(googleDriveDestinations.documentId, documentId));
+      .where(
+        and(
+          eq(googleDriveDestinations.documentId, documentId),
+          eq(googleDriveDestinations.userId, user.id),
+        ),
+      );
     if (!dest) return json({ error: "not_found" }, 404);
     return json(dest);
+  });
+
+export const removeDestinationHandler = (request: Request, documentId: string) =>
+  withVerifiedUser(request, async (user, db) => {
+    const [deleted] = await db
+      .delete(googleDriveDestinations)
+      .where(
+        and(
+          eq(googleDriveDestinations.documentId, documentId),
+          eq(googleDriveDestinations.userId, user.id),
+        ),
+      )
+      .returning({ driveFileId: googleDriveDestinations.driveFileId });
+    if (!deleted) return json({ error: "not_found" }, 404);
+    return json({ ok: true, driveFileId: deleted.driveFileId });
   });
 
 // ---- Import ----------------------------------------------------------------------------------
@@ -317,7 +337,7 @@ async function importOne(
       savedAt: now,
     })
     .onConflictDoUpdate({
-      target: googleDriveDestinations.documentId,
+      target: [googleDriveDestinations.documentId, googleDriveDestinations.userId],
       set: { driveFileId: fileId, folderId, folderName, fileName, webViewLink, savedAt: now },
     });
 
@@ -342,16 +362,69 @@ export const uploadHandler = (request: Request) =>
     const folderId =
       typeof body?.["folderId"] === "string" ? (body["folderId"] as string) : undefined;
     const fileName = typeof body?.["fileName"] === "string" ? (body["fileName"] as string) : null;
+    const overwriteFileId =
+      typeof body?.["overwriteFileId"] === "string"
+        ? (body["overwriteFileId"] as string)
+        : undefined;
     if (!documentId || content === null) return json({ error: "invalid" }, 400);
 
     const now = Date.now();
+
+    // Explicit overwrite of an existing Drive file (user chose "overwrite" on name collision).
+    if (overwriteFileId) {
+      const updated = await driveCall(
+        db,
+        { key: cfg.key, userId: user.id, app: cfg.app },
+        (accessToken) => updateFile(accessToken, overwriteFileId, fetch, cfg.urls, content),
+      );
+      if (!updated) return json({ error: "drive_failed" }, 502);
+      const folderNameForOverwrite = folderId === undefined ? "My Drive" : folderId;
+      let resolvedFolderName = folderNameForOverwrite;
+      if (folderId !== undefined) {
+        const folderMeta = await driveCall(
+          db,
+          { key: cfg.key, userId: user.id, app: cfg.app },
+          (accessToken) => getFile(accessToken, folderId, fetch, cfg.urls),
+        );
+        if (folderMeta) resolvedFolderName = folderMeta.name;
+      }
+      // Clear any other documents' references to this Drive file so they don't
+      // silently overwrite it later without a name-collision prompt.
+      await db
+        .delete(googleDriveDestinations)
+        .where(eq(googleDriveDestinations.driveFileId, overwriteFileId));
+      await upsertDestination(
+        db,
+        cfg,
+        user.id,
+        documentId,
+        overwriteFileId,
+        resolvedFolderName,
+        fileName ?? "",
+        "",
+        now,
+        folderId,
+      );
+      return json({
+        result: {
+          driveFileId: overwriteFileId,
+          webViewLink: "",
+          fileName: fileName ?? "",
+        },
+      });
+    }
 
     // If this draft already has a Drive destination (e.g. it was imported from Drive),
     // overwrite that file instead of creating a new one.
     const [dest] = await db
       .select()
       .from(googleDriveDestinations)
-      .where(eq(googleDriveDestinations.documentId, documentId));
+      .where(
+        and(
+          eq(googleDriveDestinations.documentId, documentId),
+          eq(googleDriveDestinations.userId, user.id),
+        ),
+      );
     if (dest) {
       // If the user chose a different folder, move the file in Drive via addParents/removeParents.
       const newFolderId = folderId;
@@ -499,7 +572,7 @@ async function upsertDestination(
       savedAt,
     })
     .onConflictDoUpdate({
-      target: googleDriveDestinations.documentId,
+      target: [googleDriveDestinations.documentId, googleDriveDestinations.userId],
       set: { driveFileId, folderId, folderName, fileName, webViewLink, savedAt },
     });
 }

@@ -45,6 +45,7 @@ import {
   useSync,
 } from "@/lib/sync/hooks";
 import { useGDrive } from "@/lib/gdrive/hooks";
+import { gdriveApi } from "@/lib/gdrive/api";
 import { type CloudRevision, fetchCloudRevision, listCloudRevisions } from "@/lib/sync/revisions";
 import { cloudOwners, isVisibleDoc } from "@/lib/sync/meta";
 import { ClientOnly, Link, useNavigate } from "@tanstack/react-router";
@@ -1347,6 +1348,10 @@ export function Studio({ docId }: { docId: string }) {
     setToDelete(null);
     // an edit still waiting for its autosave must not write the draft back after it is deleted
     if (d.id === docId) pending.current = null;
+    // clean up the Drive destination, whether this is a local-only draft or one also synced to the cloud
+    await gdriveApi.removeDestination(d.id).catch(() => {
+      // best effort: the destination may already be gone or Drive may not be connected
+    });
     await documentStore.remove(d.id);
     historyStore.clear(d.id).catch(console.error);
     const rest = docs.filter((x) => x.id !== d.id);

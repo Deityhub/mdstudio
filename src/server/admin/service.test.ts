@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createNodeDb } from "../../../infra/db/node";
-import { assets, sessions, users } from "../../../infra/db/schema";
+import { assets, googleDriveDestinations, sessions, users } from "../../../infra/db/schema";
 import { login, signup, userForToken } from "../auth/service";
 import { addEditor, enableCollab } from "../collab/service";
 import type { Db } from "../db";
@@ -257,6 +257,103 @@ describe("an account's content", () => {
     expect(await removeDraft(db, w.user.id, "d1")).toBe(false);
     expect((await userContent(db, w.user.id)).drafts).toEqual([]);
     void admin;
+  });
+
+  it("removes the Drive destination when a draft is deleted", async () => {
+    const w = await join("w@x.co", t0 + 1);
+    await pushDocs(
+      db,
+      w.user.id,
+      [
+        {
+          id: `${w.user.id}:d1`,
+          baseVersion: 0,
+          title: "Report",
+          content: "draft text",
+          createdAt: 1,
+          editedAt: t0,
+        },
+      ],
+      t0,
+    );
+    await db.insert(googleDriveDestinations).values({
+      userId: w.user.id,
+      documentId: `${w.user.id}:d1`,
+      driveFileId: "drive_file_1",
+      folderId: "folder_1",
+      folderName: "My Drive",
+      fileName: "Report.md",
+      webViewLink: "https://drive.google.com/file/d/drive_file_1/view",
+      savedAt: t0,
+    });
+    expect(await removeDraft(db, w.user.id, "d1", t0 + 2)).toBe(true);
+    const remaining = await db.select().from(googleDriveDestinations);
+    expect(remaining).toEqual([]);
+  });
+
+  it("removes only the deleting user's Drive destination for a shared draft", async () => {
+    const admin = await join("admin@x.co", t0);
+    const w = await join("w@x.co", t0 + 1);
+    // Each collaborator has their own document row for the shared draft, each with their own
+    // Drive destination. Deleting w's draft must not remove admin's destination.
+    await pushDocs(
+      db,
+      admin.user.id,
+      [
+        {
+          id: `${admin.user.id}:shared`,
+          baseVersion: 0,
+          title: "Shared report",
+          content: "shared text",
+          createdAt: 1,
+          editedAt: t0,
+        },
+      ],
+      t0,
+    );
+    await pushDocs(
+      db,
+      w.user.id,
+      [
+        {
+          id: `${w.user.id}:shared`,
+          baseVersion: 0,
+          title: "Shared report",
+          content: "shared text",
+          createdAt: 1,
+          editedAt: t0,
+        },
+      ],
+      t0,
+    );
+    await db.insert(googleDriveDestinations).values([
+      {
+        userId: admin.user.id,
+        documentId: `${admin.user.id}:shared`,
+        driveFileId: "drive_file_admin",
+        folderId: "folder_admin",
+        folderName: "My Drive",
+        fileName: "Shared report.md",
+        webViewLink: "https://drive.google.com/file/d/drive_file_admin/view",
+        savedAt: t0,
+      },
+      {
+        userId: w.user.id,
+        documentId: `${w.user.id}:shared`,
+        driveFileId: "drive_file_w",
+        folderId: "folder_w",
+        folderName: "My Drive",
+        fileName: "Shared report.md",
+        webViewLink: "https://drive.google.com/file/d/drive_file_w/view",
+        savedAt: t0,
+      },
+    ]);
+    // w deletes their copy — only w's destination should go.
+    expect(await removeDraft(db, w.user.id, "shared", t0 + 2)).toBe(true);
+    const remaining = await db.select().from(googleDriveDestinations);
+    expect(remaining).toEqual([
+      expect.objectContaining({ userId: admin.user.id, driveFileId: "drive_file_admin" }),
+    ]);
   });
 });
 
