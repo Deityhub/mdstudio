@@ -25,6 +25,8 @@ export const LIMIT_INFO: Record<string, { label: string; group: LimitGroup; unit
   github_publishes_per_hour: { label: "GitHub publishes an hour", group: "Rate limits" },
   github_reads_per_hour: { label: "GitHub lookups an hour", group: "Rate limits" },
   ai_changes_per_hour: { label: "AI integration saves an hour", group: "Rate limits" },
+  gdrive_imports_per_hour: { label: "Drive imports an hour", group: "Rate limits" },
+  gdrive_uploads_per_hour: { label: "Drive uploads an hour", group: "Rate limits" },
 };
 
 export const GROUPS: LimitGroup[] = ["Storage and counts", "Sharing and publishing", "Rate limits"];

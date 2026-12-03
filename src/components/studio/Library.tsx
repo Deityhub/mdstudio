@@ -24,6 +24,7 @@ import {
   Share2,
   Users,
   LogOut,
+  Save,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +51,9 @@ import {
   resolveFolder,
 } from "@/lib/storage/library";
 import { cn } from "@/lib/utils";
+import { useGDrive } from "@/lib/gdrive/hooks";
+import { DriveSaveDialog } from "@/components/studio/DriveSaveDialog";
+import { defaultFileName } from "@/lib/gdrive/protocol";
 
 const DRAG_TYPE = "application/x-mdstudio-draft";
 
@@ -231,6 +235,9 @@ export function Library({
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [folderRename, setFolderRename] = useState("");
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
+  const gdrive = useGDrive();
+  const [saveToDriveTarget, setSaveToDriveTarget] = useState<MdDocument | null>(null);
+  const [saveToDriveOpen, setSaveToDriveOpen] = useState(false);
 
   const deferredQuery = useDeferredValue(query);
   const known = useMemo(() => allTags(docs), [docs]);
@@ -420,6 +427,16 @@ export function Library({
                     {cloud.ids.size >= cloud.limit ? "Cloud is full" : "Save to cloud"}
                   </DropdownMenuItem>
                 ))}
+              {gdrive.connected && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setSaveToDriveTarget(d);
+                    setSaveToDriveOpen(true);
+                  }}
+                >
+                  <Save className="size-3.5" /> Save to Google Drive
+                </DropdownMenuItem>
+              )}
               {cloud?.onShare && cloud.ids.has(d.id) && (
                 <DropdownMenuItem onSelect={() => cloud.onShare?.(d)}>
                   <Share2 className="size-3.5" /> Share
@@ -883,6 +900,16 @@ export function Library({
           </form>
         </DialogContent>
       </Dialog>
+      <DriveSaveDialog
+        open={saveToDriveOpen}
+        onOpenChange={setSaveToDriveOpen}
+        documentId={saveToDriveTarget?.id ?? ""}
+        content={saveToDriveTarget?.content ?? ""}
+        defaultFileName={defaultFileName(saveToDriveTarget?.title ?? "Untitled")}
+        onSaved={() => {
+          setSaveToDriveTarget(null);
+        }}
+      />
     </aside>
   );
 }

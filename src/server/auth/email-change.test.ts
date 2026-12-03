@@ -5,7 +5,6 @@ import { createNodeDb } from "../../../infra/db/node";
 import {
   documentEditors,
   documents,
-  emailTokens,
   sharePeople,
   shareLinks,
   users,

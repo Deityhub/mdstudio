@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeyValueStore } from "../storage/documentStore";
 import { type Kept, keptKey } from "./kept";
-import { TEXT_KEY } from "./protocol";
 import { TEXT_COPY_MS, openSession } from "./session";
 import { Wire } from "./testing";
 

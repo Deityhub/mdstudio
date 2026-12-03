@@ -13,6 +13,7 @@ let state: AccountState = {
   google: false,
   githubPublish: false,
   images: false,
+  googleDrive: false,
   email: false,
   turnstile: null,
   loaded: false,

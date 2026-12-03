@@ -19,6 +19,7 @@ import { cloudReady, useAccount } from "@/lib/account/store";
 import { askToConfirmEmail } from "@/lib/account/verify-prompt";
 import { ReviewComments } from "@/components/studio/ReviewComments";
 import { PUBLISH_AFTER_CONNECT, PublishDialog } from "@/components/studio/PublishDialog";
+import { DriveImportDialog } from "@/components/studio/DriveImportDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CollabDialog } from "@/components/studio/CollabDialog";
 import { LiveComments } from "@/components/studio/LiveComments";
@@ -43,6 +44,8 @@ import {
   useCloud,
   useSync,
 } from "@/lib/sync/hooks";
+import { useGDrive } from "@/lib/gdrive/hooks";
+import { gdriveApi } from "@/lib/gdrive/api";
 import { type CloudRevision, fetchCloudRevision, listCloudRevisions } from "@/lib/sync/revisions";
 import { cloudOwners, isVisibleDoc } from "@/lib/sync/meta";
 import { ClientOnly, Link, useNavigate } from "@tanstack/react-router";
@@ -57,6 +60,7 @@ import {
   Send,
   Github,
   FileUp,
+  ExternalLink as Drive,
   MonitorDown,
   Download,
   Copy,
@@ -145,7 +149,7 @@ import {
   joinFrontMatter,
 } from "@/lib/markdown/markdown";
 import { parseProfile } from "@/lib/markdown/profiles";
-import type { Command, Context, Edit, Snapshot } from "@/lib/editor/editing";
+import type { Context, Edit, Snapshot } from "@/lib/editor/editing";
 import { findLinkAt, insertImage, insertLink, type FoundLink } from "@/lib/editor/editing-insert";
 import { hydrateDiagrams, renderDiagramFor, withCachedDiagrams } from "@/lib/markdown/diagrams";
 import { useEasedValue } from "@/lib/ui/useEasedValue";
@@ -372,7 +376,14 @@ export function Studio({ docId }: { docId: string }) {
   // A draft kept in the cloud belongs to its account: it is hidden while anyone else, or nobody,
   // is signed in. Until the server has answered, nothing that belongs to an account is shown.
   const accountState = useAccount();
-  const { user: account, loaded: accountLoaded, images: hostingOn, githubPublish } = accountState;
+  const {
+    user: account,
+    loaded: accountLoaded,
+    images: hostingOn,
+    githubPublish,
+    googleDrive,
+  } = accountState;
+  const gdrive = useGDrive();
   // The cloud is open to accounts whose email is confirmed (or when this server sends no mail).
   const cloudOn = cloudReady(accountState);
   const visibleTo = useRef<string | undefined>(undefined);
@@ -1300,6 +1311,8 @@ export function Studio({ docId }: { docId: string }) {
   const [collabTarget, setCollabTarget] = useState<MdDocument | null>(null);
   // the draft whose publish-to-GitHub dialog is open
   const [publishTarget, setPublishTarget] = useState<MdDocument | null>(null);
+  // whether the "import from Google Drive" dialog is open
+  const [importFromDrive, setImportFromDrive] = useState(false);
   // Back from GitHub after connecting, the dialog the writer left is opened again on its draft.
   useEffect(() => {
     if (!accountLoaded) return;
@@ -1317,6 +1330,14 @@ export function Studio({ docId }: { docId: string }) {
       setPublishTarget(d);
     });
   }, [accountLoaded]);
+  // Open a draft that was just imported from Google Drive.
+  useEffect(() => {
+    const onImported = (event: CustomEvent<{ docId: string }>) => {
+      go.current({ to: "/editor/$docId", params: { docId: event.detail.docId }, replace: true });
+    };
+    window.addEventListener("mdstudio:drive-imported", onImported as EventListener);
+    return () => window.removeEventListener("mdstudio:drive-imported", onImported as EventListener);
+  }, []);
   const shares = useShares();
   const sharedIds = useMemo(() => new Set(shares.byDraft.keys()), [shares.byDraft]);
   const privateIds = useMemo(
@@ -1327,6 +1348,10 @@ export function Studio({ docId }: { docId: string }) {
     setToDelete(null);
     // an edit still waiting for its autosave must not write the draft back after it is deleted
     if (d.id === docId) pending.current = null;
+    // clean up the Drive destination, whether this is a local-only draft or one also synced to the cloud
+    await gdriveApi.removeDestination(d.id).catch(() => {
+      // best effort: the destination may already be gone or Drive may not be connected
+    });
     await documentStore.remove(d.id);
     historyStore.clear(d.id).catch(console.error);
     const rest = docs.filter((x) => x.id !== d.id);
@@ -1403,7 +1428,6 @@ export function Studio({ docId }: { docId: string }) {
       </div>
     );
 
-  const run = (command: Command) => () => editor.current?.run(command);
   /** Applies a pure insertion command to the current selection. */
   const insert = (fn: (snap: Snapshot) => Edit | null) => () => {
     const e = editor.current;
@@ -1774,6 +1798,17 @@ export function Studio({ docId }: { docId: string }) {
                     </span>
                   </div>
                 </DropdownMenuItem>
+                {googleDrive && gdrive.connected && (
+                  <DropdownMenuItem onSelect={() => setImportFromDrive(true)}>
+                    <Drive className="size-4" />
+                    <div className="flex flex-col">
+                      <span>From Google Drive</span>
+                      <span className="text-xs text-muted-foreground">
+                        Import Markdown files from Drive
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
             <DropdownMenu>
@@ -2213,6 +2248,7 @@ export function Studio({ docId }: { docId: string }) {
           beforePublish={bringCloudUpToDate}
           config={checkConfig}
         />
+        <DriveImportDialog open={importFromDrive} onOpenChange={setImportFromDrive} />
         <Dialog open={toDelete !== null} onOpenChange={(open) => !open && setToDelete(null)}>
           <DialogContent>
             <DialogHeader>
