@@ -122,14 +122,19 @@ export async function connectCallbackHandler(request: Request) {
   return result.ok ? redirect("/editor?gdrive=connected", clear) : back(result.error);
 }
 
-export const statusHandler = (request: Request) =>
-  withVerifiedUser(request, async (user, db) => {
-    const available = (await setup(request)) !== null;
+export const statusHandler = async (request: Request) => {
+  // Whether Drive is configured at all is public info; only the connection details (email,
+  // drive user id) require a signed-in user. Returning availability without auth prevents
+  // unsigned-in page loads from logging 401 console errors.
+  const cfg = await setup(request);
+  if (!cfg) return json({ available: false, connected: false });
+  return withVerifiedUser(request, async (user, db) => {
     return json({
-      available,
-      ...(available ? await connectionStatus(db, user.id) : { connected: false }),
+      available: true,
+      ...(await connectionStatus(db, user.id)),
     });
   });
+};
 
 export const disconnectHandler = (request: Request) =>
   withVerifiedUser(request, async (user, db) => {
