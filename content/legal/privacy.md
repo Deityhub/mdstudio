@@ -4,7 +4,7 @@ title: "Privacy Policy"
 description: "What mdstudio stores and shares: nothing without an account, and only what each feature needs with one, including editing together. No ads, no analytics."
 order: 1
 published: 2026-11-11T16:55:00Z
-updated: 2026-12-07T13:38:00Z
+updated: 2026-12-07T19:22:00Z
 ---
 
 This policy covers the hosted mdstudio at {{site}}, run by the mdstudio maintainers ("we", "us"). If you self-host mdstudio, whoever runs your copy is responsible for your data, and this policy does not apply to it.
@@ -24,7 +24,7 @@ We never receive these. Clearing your browser's site data deletes them.
 
 ## AI helpers
 
-The AI helpers are optional and use your own API key. Your key is kept in memory for the session only, and it is never saved or sent to mdstudio. When you run a helper, the selected text or draft goes directly from your browser to the provider you chose (OpenAI, Anthropic, Google, Ollama or another compatible endpoint). It does not pass through our servers. What the provider does with it is governed by your agreement with them.
+The AI helpers are optional and use your own API key. Your key is kept in your browser's session storage (`sessionStorage`) for the current tab only, and is never saved to `localStorage` or our database. When you run a helper, the selected text or draft goes directly from your browser to the provider you chose (OpenAI, Anthropic, Google, Ollama or another compatible endpoint). If a cloud provider blocks direct browser requests (CORS), mdstudio falls back to a stateless server proxy that forwards the request in transit without logging or storing your key or text; local models like Ollama never use the proxy. What the provider does with your data is governed by your agreement with them.
 
 If you are signed in, the name, provider, address and model of your AI setups are saved to your account so they follow you between devices. The API keys are not.
 
