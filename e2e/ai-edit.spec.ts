@@ -111,7 +111,7 @@ test("discarding leaves the draft alone, and the connection is remembered for ne
   await expect(page.getByText("Ollama (this computer)").first()).toBeVisible();
 });
 
-test("a saved integration with a key asks for the key again after a reload", async ({ page }) => {
+test("a saved integration with a key is remembered after a reload, and asks again if sessionStorage is cleared", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await startDraft(page);
   await page.getByRole("button", { name: "AI writer" }).click();
@@ -124,6 +124,14 @@ test("a saved integration with a key asks for the key again after a reload", asy
   await page.keyboard.press("Escape");
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("a-test-key");
 
+  // key survives a reload (kept in sessionStorage)
+  await page.reload();
+  await page.getByRole("button", { name: "AI writer" }).click();
+  await expect(page.getByText("needs its API key again")).toBeHidden();
+  await page.getByRole("button", { name: "Close" }).click();
+
+  // clearing sessionStorage makes the writer ask for the key again
+  await page.evaluate(() => sessionStorage.clear());
   await page.reload();
   await page.getByRole("button", { name: "AI writer" }).click();
   await expect(page.getByText("needs its API key again")).toBeVisible();
