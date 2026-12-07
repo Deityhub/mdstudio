@@ -10,7 +10,7 @@ import type { Db } from "../db";
 vi.mock("../db", () => ({ getDb: async () => db }));
 
 const routes = await import("./routes");
-const t0 = Date.UTC(2026, 11, 3, 10, 0);
+const t0 = Date.now();
 const raw = btoa(String.fromCharCode(...new Uint8Array(32).fill(4)));
 const USER_A_EMAIL = "a@x.co";
 const USER_B_EMAIL = "b@x.co";
