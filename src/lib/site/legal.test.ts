@@ -51,7 +51,8 @@ describe("legal pages", () => {
     expect(privacy).toContain("Limited Use");
     expect(privacy).toMatch(/email address, your name and your profile picture/);
     // the promises that are true of this app
-    expect(privacy).toMatch(/never saved or sent to mdstudio/);
+    expect(privacy).toMatch(/session storage/);
+    expect(privacy).toMatch(/never saved to `localStorage`/);
     expect(privacy).toMatch(/do not use analytics/);
     expect(privacy).toMatch(/not end-to-end encrypted/);
   });
