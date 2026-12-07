@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 (2026-12-07)
+
+### Fixes
+
+- update privacy policy and terms of service for Google Drive integration
+
 ## 0.8.0 (2026-11-22)
 
 ### Features
