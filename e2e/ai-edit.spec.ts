@@ -111,7 +111,9 @@ test("discarding leaves the draft alone, and the connection is remembered for ne
   await expect(page.getByText("Ollama (this computer)").first()).toBeVisible();
 });
 
-test("a saved integration with a key is remembered after a reload, and asks again if sessionStorage is cleared", async ({ page }) => {
+test("a saved integration with a key is remembered after a reload, and asks again if sessionStorage is cleared", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await startDraft(page);
   await page.getByRole("button", { name: "AI writer" }).click();
