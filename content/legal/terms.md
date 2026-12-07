@@ -4,14 +4,14 @@ title: "Terms of Service"
 description: "The rules for using the hosted mdstudio: your content, acceptable use, limits and the service's lack of guarantees."
 order: 2
 published: 2026-11-11T16:55:00Z
-updated: 2026-11-16T13:28:00Z
+updated: 2026-12-07T13:38:00Z
 ---
 
 These terms cover your use of the hosted mdstudio at {{site}}, run by the mdstudio maintainers ("we", "us"). By using it, you agree to them. If you do not agree, do not use it. How we handle personal data is in the [Privacy Policy](/privacy).
 
 ## What mdstudio is
 
-mdstudio is a Markdown editor and portability checker. You can use the editor without an account, and it stores your drafts in your browser. An account is optional and adds cloud drafts, share links with comments, editing a draft together with people you invite, saved AI setups and publishing to GitHub. The service is free.
+mdstudio is a Markdown editor and portability checker. You can use the editor without an account, and it stores your drafts in your browser. An account is optional and adds cloud drafts, share links with comments, editing a draft together with people you invite, saved AI setups, publishing to GitHub, and importing from or saving to Google Drive. The service is free.
 
 ## Your account
 
@@ -21,7 +21,7 @@ mdstudio is a Markdown editor and portability checker. You can use the editor wi
 
 ## Your content
 
-You own what you write. You give us permission to store, process and show it only as needed to run the features you use: to keep your cloud drafts, sync them between your devices, serve a share link you publish, show a draft to the people you invite to edit it, send your draft to GitHub when you publish, and send your text to an AI provider when you run an AI helper. That permission ends when you delete the content or the account, apart from short-lived backups.
+You own what you write. You give us permission to store, process and show it only as needed to run the features you use: to keep your cloud drafts, sync them between your devices, serve a share link you publish, show a draft to the people you invite to edit it, send your draft to GitHub when you publish or to Google Drive when you save, and send your text to an AI provider when you run an AI helper. That permission ends when you delete the content or the account, apart from short-lived backups.
 
 You are responsible for your content and for having the right to use it. A share link is public unless you make it private. Do not publish anything there that you would not want read by anyone.
 
@@ -37,7 +37,7 @@ Only you can invite and remove people, stop live editing or delete the draft. Wh
 - Use share links as a website or file host. They are for getting feedback on a draft, and they expire within 7 days.
 - Get round the limits on accounts, sharing or sign-in, create accounts in bulk, or send automated traffic that is not an ordinary use of the app.
 - Probe, attack or disrupt the service, or access another person's account or data.
-- Use the AI helpers or GitHub publishing in a way that breaks those services' rules.
+- Use the AI helpers, GitHub publishing, or Google Drive integration in a way that breaks those services' rules.
 
 ## Limits
 
@@ -53,7 +53,7 @@ We can suspend or delete an account that breaks these terms, is used to abuse th
 
 ## Other services
 
-mdstudio connects to services run by others: Google and GitHub for sign-in, GitHub for publishing, your chosen AI provider, and the email and hosting providers we use. Their own terms apply to your use of them. AI providers bill you directly for your use of your key. We are not responsible for what they do.
+mdstudio connects to services run by others: Google and GitHub for sign-in, GitHub for publishing, Google Drive for importing and saving files, your chosen AI provider, and the email and hosting providers we use. Their own terms apply to your use of them. AI providers bill you directly for your use of your key. We are not responsible for what they do.
 
 ## No guarantees
 
