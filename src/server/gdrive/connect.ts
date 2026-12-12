@@ -5,17 +5,16 @@
 import { eq } from "drizzle-orm";
 import { googleDriveConnections } from "../../../infra/db/schema";
 import type { Db } from "../db";
-import {
-  driveAbout,
-  exchangeCode,
-  type GDriveApp,
-  type GDriveToken,
-  type GDriveUrls,
-} from "./client";
+import { driveAbout, exchangeCode, type GDriveApp, type GDriveUrls } from "./client";
 import { openToken, sealToken } from "../github/crypto";
+import { toast } from "sonner";
 
-/** Scopes Google must grant for mdstudio to create Drive files and read Drive contents. */
-export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+export type TUnsealedToken = { refreshToken: string };
+
+/** Scopes Google must grant for mdstudio: drive.file lets the app read/write files it creates
+ * and files the user explicitly picks via the Google Picker. It does not give access to
+ * arbitrary user folders — those require the user to pick them in the Picker. */
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
 export async function connectGdrive(
   db: Db,
@@ -23,7 +22,7 @@ export async function connectGdrive(
   app: GDriveApp,
   urls: GDriveUrls,
   userId: string,
-  input: { code: string; verifier: string; redirectUri: string },
+  input: { code: string; verifier?: string; redirectUri: string },
   fetchFn: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<
@@ -39,13 +38,18 @@ export async function connectGdrive(
     driveUserId: who.id,
     email: who.email,
     scope: grant.scope,
-    tokenSealed: await sealToken(key, JSON.stringify(grant.token), userId),
+    tokenSealed: await sealToken(
+      key,
+      JSON.stringify({ refreshToken: grant.token.refreshToken }),
+      userId,
+    ),
     updatedAt: now,
   };
   await db
     .insert(googleDriveConnections)
     .values({ userId, createdAt: now, ...row })
     .onConflictDoUpdate({ target: googleDriveConnections.userId, set: row });
+
   return { ok: true, email: who.email, driveUserId: who.id, scope: grant.scope };
 }
 
@@ -69,7 +73,7 @@ export async function gdriveToken(
   db: Db,
   key: CryptoKey,
   userId: string,
-): Promise<GDriveToken | null> {
+): Promise<TUnsealedToken | null> {
   const [row] = await db
     .select({ sealed: googleDriveConnections.tokenSealed })
     .from(googleDriveConnections)
@@ -78,7 +82,7 @@ export async function gdriveToken(
   const sealed = await openToken(key, row.sealed, userId);
   if (!sealed) return null;
   try {
-    return JSON.parse(sealed) as GDriveToken;
+    return JSON.parse(sealed) as TUnsealedToken;
   } catch {
     return null;
   }
@@ -98,10 +102,12 @@ export async function disconnectGdrive(
       await fetchFn("https://oauth2.googleapis.com/revoke", {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token: token.accessToken }),
+        body: new URLSearchParams({ token: token.refreshToken }),
       });
     } catch {
-      // best effort
+      toast.error(
+        "Couldn't revoke Google Drive access. You can revoke it manually in your Google Account settings.",
+      );
     }
   }
   const gone = await db

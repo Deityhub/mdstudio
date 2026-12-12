@@ -1,12 +1,18 @@
-// Browser side of /api/gdrive/*. All Drive API calls go through mdstudio's server; the browser
-// never holds a Drive access token.
+// Browser side of /api/gdrive/*. Server-side Drive OAuth (connect/disconnect/status/destination)
+// still goes through mdstudio's server. Direct Drive API calls (import, save) use the Google
+// Picker access token from the browser, never reaching mdstudio's server.
+//
+// With drive.file scope, mdstudio's server token only accesses files mdstudio created.
+// Picker-selected files are accessed directly by the browser via www.googleapis.com.
 import { HttpError, call } from "@/lib/sync/api";
-import type { DriveErrorCode } from "./protocol";
+import type { DriveErrorCode, GDriveStatus, UploadResult } from "./protocol";
 import { DriveError } from "./protocol";
-import type { GDriveFile, GDriveStatus, ImportResult, UploadResult } from "./protocol";
+import { configure } from "./picker";
 
 // Re-exported so consumers can import types from one place.
-export type { DriveErrorCode, GDriveFile, GDriveStatus, ImportResult, UploadResult };
+export type { DriveErrorCode, GDriveStatus };
+
+export const DEFAULT_FOLDER_NAME = "mdstudio";
 
 const CODES = [
   "drive_not_connected",
@@ -14,6 +20,7 @@ const CODES = [
   "drive_not_found",
   "drive_name_collision",
   "drive_failed",
+  "too_many",
 ] as const;
 
 async function send<T>(path: string, init?: RequestInit) {
@@ -22,6 +29,7 @@ async function send<T>(path: string, init?: RequestInit) {
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
     if (error.status === 429) throw new DriveError("too_many");
+    if (error.status === 404) throw new DriveError("drive_not_found");
     const known = CODES.find((c) => c === error.code);
     const existingFile =
       known === "drive_name_collision" && error.body
@@ -32,19 +40,29 @@ async function send<T>(path: string, init?: RequestInit) {
   }
 }
 
-const json = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify(body),
-});
-
-/** Where the browser goes to allow Drive access (it leaves the app and comes back to the editor). */
+/** Where the browser goes to allow Drive access (server OAuth for drive.file scope). */
 export const connectUrl = () => "/api/gdrive/connect";
 
-const filePath = (fileId: string) => encodeURIComponent(fileId);
+/** Fetch the connection status and configure the Picker with API key + client ID if available. */
+export const configurePicker = async (): Promise<GDriveStatus> => {
+  const status = await send<GDriveStatus>("/api/gdrive/connection");
+  if (status.apiKey && status.clientId) {
+    configure({ apiKey: status.apiKey, clientId: status.clientId });
+  }
+  return status;
+};
 
 export const gdriveApi = {
   status: () => send<GDriveStatus>("/api/gdrive/connection"),
+  /** Exchange an authorization code (from initCodeClient) for sealed server tokens. */
+  connect: (code: string) =>
+    send<{ ok: true; email: string; driveUserId: string }>("/api/gdrive/connect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code }),
+    }),
+  /** Mint a fresh access token from the sealed refresh token. */
+  mintToken: () => send<{ accessToken: string; expiresIn: number }>("/api/gdrive/token"),
   disconnect: () => send<{ ok: true }>("/api/gdrive/disconnect", { method: "DELETE" }),
   destination: (documentId: string) =>
     send<{
@@ -54,37 +72,46 @@ export const gdriveApi = {
       fileName: string;
       webViewLink: string;
     }>(`/api/gdrive/destination/${encodeURIComponent(documentId)}`),
-  files: async (params?: {
-    folderId?: string;
-    pageToken?: string;
-    pageSize?: number;
-    q?: string;
-    orderBy?: string;
-  }) => {
-    const search = new URLSearchParams();
-    if (params?.folderId) search.set("folderId", params.folderId);
-    if (params?.pageToken) search.set("pageToken", params.pageToken);
-    if (params?.pageSize) search.set("pageSize", String(params.pageSize));
-    if (params?.q) search.set("q", params.q);
-    if (params?.orderBy) search.set("orderBy", params.orderBy);
-    const path = `/api/gdrive/files${search.toString() ? `?${search}` : ""}`;
-    return send<{ files: GDriveFile[]; nextPageToken?: string }>(path);
-  },
-  downloadFile: (fileId: string) =>
-    send<{ text: string }>(`/api/gdrive/files/${filePath(fileId)}/download`).then((r) => r.text),
-  importFiles: async (fileIds: string[]) =>
-    (await send<{ results: ImportResult[] }>("/api/gdrive/import", json("POST", { fileIds })))
-      .results,
-  uploadFile: async (input: {
-    documentId: string;
-    content: string;
-    folderId?: string;
-    fileName?: string;
-    overwriteFileId?: string;
-  }) => (await send<{ result: UploadResult }>("/api/gdrive/upload", json("POST", input))).result,
   removeDestination: (documentId: string) =>
     send<{ ok: boolean; driveFileId?: string }>(
       `/api/gdrive/destination/${encodeURIComponent(documentId)}`,
       { method: "DELETE" },
     ),
+  /** Check whether a Drive file has already been imported for this user. */
+  checkDestination: (driveFileId: string) =>
+    send<
+      { conflict: false } | { conflict: true; existingDocumentId: string; existingFileName: string }
+    >(`/api/gdrive/destination/check?driveFileId=${encodeURIComponent(driveFileId)}`),
+  /** Record a Drive destination for an imported document (links local doc to Drive file). */
+  recordDestination: (input: {
+    documentId: string;
+    driveFileId: string;
+    fileName: string;
+    folderId?: string;
+    folderName?: string;
+    webViewLink?: string;
+  }) =>
+    send<{ ok: boolean }>(`/api/gdrive/destination/${encodeURIComponent(input.documentId)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        driveFileId: input.driveFileId,
+        fileName: input.fileName,
+        folderId: input.folderId,
+        folderName: input.folderName ?? DEFAULT_FOLDER_NAME,
+        webViewLink: input.webViewLink ?? "",
+      }),
+    }),
+  /** Overwrite an app-created Drive file ("save again") via the server-sealed token. */
+  upload: (input: {
+    documentId: string;
+    content: string;
+    fileName: string;
+    overwriteFileId: string;
+  }) =>
+    send<{ result: UploadResult }>("/api/gdrive/upload", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    }),
 };

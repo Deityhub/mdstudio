@@ -2,6 +2,7 @@
 // token. OAuth connects at Google, the refresh/access token is sealed (AES-GCM, bound to userId)
 // and stored in `google_drive_connections.token_sealed`, then opened here per call.
 import { getEnv } from "../env";
+import { TUnsealedToken } from "./connect";
 
 export type GDriveUrls = { api: string };
 export type GDriveApp = { clientId: string; clientSecret: string };
@@ -10,11 +11,20 @@ export const gdriveUrls = (request: Request): GDriveUrls => ({
   api: getEnv(request, "GDRIVE_URL")?.replace(/\/$/, "") ?? "https://www.googleapis.com/drive/v3",
 });
 
-/** Scopes asked when connecting: full Drive access to create, edit, and read files. */
-export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+/** Scopes asked when connecting: drive.file lets mdstudio read/write files it creates and
+ * files the user explicitly picks via the Google Picker. */
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 export const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 
-export type GDriveToken = { accessToken: string; refreshToken?: string };
+export type GDriveToken = { accessToken: string; refreshToken?: string; expiresIn: number };
+
+type TExchangeResponse = {
+  access_token: string;
+  refresh_token?: string;
+  scope: string;
+  expires_in: string;
+  token_type: string;
+};
 
 export type GDriveFile = {
   id: string;
@@ -31,33 +41,39 @@ export type GDriveFile = {
 
 const isFolder = (mimeType: string) => mimeType === "application/vnd.google-apps.folder";
 
-/** Trades the one-time code for an access (+ optional refresh) token and the scopes granted. */
+/** Trades the one-time code for an access (+ optional refresh) token and the scopes granted.
+ *
+ * `verifier` is optional: the server-redirect OAuth flow uses PKCE, but the
+ * client-side `initCodeClient` flow does not.
+ */
 export async function exchangeCode(
   app: GDriveApp,
-  input: { code: string; verifier: string; redirectUri: string },
+  input: { code: string; verifier?: string; redirectUri: string },
   fetchFn: typeof fetch,
 ): Promise<{ token: GDriveToken; scope: string } | null> {
+  const bodyParams: Record<string, string> = {
+    client_id: app.clientId,
+    client_secret: app.clientSecret,
+    code: input.code,
+    redirect_uri: input.redirectUri,
+    grant_type: "authorization_code",
+  };
+  if (input.verifier) bodyParams["code_verifier"] = input.verifier;
+
   const res = await fetchFn(TOKEN_ENDPOINT, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: app.clientId,
-      client_secret: app.clientSecret,
-      code: input.code,
-      redirect_uri: input.redirectUri,
-      code_verifier: input.verifier,
-      grant_type: "authorization_code",
-    }),
+    body: new URLSearchParams(bodyParams),
   });
+
   if (!res.ok) return null;
-  const body = (await res.json()) as {
-    access_token?: unknown;
-    refresh_token?: unknown;
-    scope?: unknown;
-  };
+
+  const body = (await res.json()) as TExchangeResponse;
   if (typeof body.access_token !== "string") return null;
+
   const token: GDriveToken = {
     accessToken: body.access_token,
+    expiresIn: Number(body.expires_in),
     ...(typeof body.refresh_token === "string" && { refreshToken: body.refresh_token }),
   };
   const scope = typeof body.scope === "string" ? body.scope : "";
@@ -73,7 +89,7 @@ export async function exchangeCode(
 /** Refreshes an expired access token using a stored refresh token. */
 export async function refreshAccessToken(
   app: GDriveApp,
-  token: GDriveToken,
+  token: TUnsealedToken,
   fetchFn: typeof fetch,
 ): Promise<GDriveToken | null> {
   if (!token.refreshToken) return null;
@@ -88,9 +104,18 @@ export async function refreshAccessToken(
     }),
   });
   if (!res.ok) return null;
-  const body = (await res.json()) as { access_token?: unknown };
+  const body = (await res.json()) as { access_token?: unknown; expires_in?: number };
   if (typeof body.access_token !== "string") return null;
-  return { accessToken: body.access_token, refreshToken: token.refreshToken };
+
+  if (typeof body.expires_in !== "number") {
+    body.expires_in = Number(body.expires_in as unknown as string) || 0;
+  }
+
+  return {
+    accessToken: body.access_token,
+    expiresIn: body.expires_in,
+    refreshToken: token.refreshToken,
+  };
 }
 
 /** Who Drive says the connected account is (id + email), via `about.get`. */

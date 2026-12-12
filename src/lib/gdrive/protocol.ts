@@ -23,7 +23,31 @@ export type GDriveStatus = {
   connected: boolean;
   email?: string;
   driveUserId?: string;
+  /** Google API key for the client-side Picker (only when available). */
+  apiKey?: string;
+  /** OAuth client ID for client-side Picker auth (only when available). */
+  clientId?: string;
 };
+
+/** A file selected by the user in the Google Picker. */
+export type GDrivePickerFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  parentId?: string;
+  webViewLink?: string;
+};
+
+/** A folder selected by the user in the Google Picker. */
+export type GDrivePickerFolder = {
+  id: string;
+  name: string;
+};
+
+/** Result of opening the Google Picker. */
+export type GDrivePickerResult =
+  | { kind: "cancelled" }
+  | { kind: "picked"; files: GDrivePickerFile[]; folders: GDrivePickerFolder[] };
 
 /** One Drive file's import result. */
 export type ImportResult =
@@ -53,13 +77,16 @@ export type DriveErrorCode =
   | "drive_name_collision"
   | "drive_failed"
   | "too_many"
-  | "failed";
+  | "failed"
+  | "picker_cancelled";
 
 export class DriveError extends Error {
   constructor(
     readonly code: DriveErrorCode,
     readonly existingFile?: { id: string; name: string; webViewLink: string },
+    message?: string,
   ) {
-    super(`Google Drive request failed (${code})`);
+    super(message ?? `Google Drive request failed (${code})`);
+    this.name = "DriveError";
   }
 }

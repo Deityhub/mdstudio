@@ -13,6 +13,11 @@ export const Route = createFileRoute("/api/gdrive/destination/$documentId")({
           request,
           params.documentId as string,
         ),
+      POST: async ({ request, params }) =>
+        (await import("@/server/gdrive/routes")).recordDestinationHandler(
+          request,
+          params.documentId as string,
+        ),
     },
   },
 });

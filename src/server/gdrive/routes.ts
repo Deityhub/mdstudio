@@ -1,50 +1,41 @@
-// HTTP side of the Google Drive connection: connect, callback, status, disconnect, the Drive
-// file browser, multi-file import and save-to-Drive. Mirrors src/server/github/routes.ts.
+// HTTP side of the Google Drive connection: connect, token minting, status, disconnect,
+// destination lookup/removal, and upload overwrite (save again for app-created files).
 //
-// Drive-backed drafts are local-first: import creates a local IndexedDB draft (client-side) plus a
-// `google_drive_destinations` row, but does NOT create a `documents` cloud row and does NOT consume
-// a `cloud_docs` slot. The `documents` row is created only when the writer explicitly opts the
-// draft into full cloud sync (via the normal sync push path, which enforces `cloud_docs`).
+// With drive.file scope, mdstudio's server token only accesses files mdstudio created.
+// Picker-selected files are accessed directly by the browser via www.googleapis.com.
+// Flow C (Drive file browser) and Flow A server-side import are removed for M1:
+//   - Import uses the Google Picker (client-side)
+//   - Save uses the Google Picker (client-side) to pick a folder, then uploads directly
+//   - "Save again" overwrites app-created files via the server's sealed drive.file token
+//
+// Connect flow (client-initiated):
+//   1. Client calls google.accounts.oauth2.initCodeClient() → requestCode()
+//   2. Google consent popup returns authorization code to client callback
+//   3. Client POSTs { code } to /api/gdrive/connect
+//   4. Server exchanges code for tokens, seals them, binds to userId
+//
+// Token minting:
+//   Client GET /api/gdrive/token → server uses sealed refresh token to mint
+//   a fresh access token, returns it to the client for the Picker.
 import type { Db } from "../db";
-import { pkcePair, randomState } from "../auth/github";
 import { withVerifiedUser } from "../auth/guard";
 import {
-  GD_CONNECT_COOKIE,
-  gdConnectCookie,
   noStoreJson as json,
-  readCookie,
   readJson,
-  readToken,
   sameOrigin,
   tooManyResponse as tooMany,
 } from "../auth/http";
 import { hit } from "../auth/limits";
 import { limitsFor } from "../limits/request";
-import { userForToken } from "../auth/service";
-import { getDb } from "../db";
 import { getEnv, siteOrigin } from "../env";
-import { getMailer } from "../mail";
-import { importTokenKey, sealToken } from "../github/crypto";
-import {
-  refreshAccessToken,
-  getFile,
-  type GDriveApp,
-  gdriveUrls,
-  listFiles,
-  downloadFile,
-  createFile,
-  updateFile,
-} from "./client";
+import { importTokenKey } from "../github/crypto";
+import { refreshAccessToken, getFile, updateFile, type GDriveApp, gdriveUrls } from "./client";
 import { connectGdrive, connectionStatus, disconnectGdrive, gdriveToken } from "./connect";
 import { and, eq } from "drizzle-orm";
-import { googleDriveConnections, googleDriveDestinations } from "../../../infra/db/schema";
+import { googleDriveDestinations } from "../../../infra/db/schema";
+import { DEFAULT_FOLDER_NAME } from "@/lib/gdrive/api";
 
 const HOUR = 3_600_000;
-const MAX_IMPORT_FILES = 10;
-const DEFAULT_MAX_IMPORT_BYTES = 2_097_152; // 2 MB
-const MAX_GDRIVE_IMPORT_BYTES_ENV = "MAX_GDRIVE_IMPORT_BYTES";
-
-const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
 
 /** The OAuth app and the key that seals tokens; null unless this server has Drive configured. */
 async function setup(request: Request) {
@@ -59,67 +50,62 @@ async function setup(request: Request) {
 /** Whether Drive connect is configured on this server. */
 export const driveAvailable = async (request: Request) => (await setup(request)) !== null;
 
-const redirect = (to: string, ...cookies: string[]) => {
-  const headers = new Headers({ location: to, "cache-control": "no-store" });
-  for (const cookie of cookies) headers.append("set-cookie", cookie);
-  return new Response(null, { status: 302, headers });
-};
-const protocol = (request: Request) => new URL(request.url).protocol;
+export async function connectHandler(request: Request) {
+  return withVerifiedUser(request, async (user, db) => {
+    const back = (code: string) => {
+      const url = new URL(`/editor?gdrive_error=${code}`, siteOrigin(request));
+      return new Response(null, {
+        status: 302,
+        headers: { location: url.href, "cache-control": "no-store" },
+      });
+    };
 
-/** Sends a signed-in, confirmed writer to Google to allow Drive access. */
-export async function connectStartHandler(request: Request) {
-  const back = (code: string) => redirect(`/editor?gdrive_error=${code}`);
-  const cfg = await setup(request);
-  if (!cfg) return back("drive_unavailable");
-  const db = await getDb(request);
-  const token = readToken(request);
-  const session = token ? await userForToken(db, token) : null;
-  if (!session) return back("signed_out");
-  if (!session.user.emailVerified && (await getMailer(request)) !== null)
-    return back("email_unverified");
-  if (!(await hit(db, `gdconnect:${session.user.id}`, 20, HOUR)).allowed) return back("too_many");
+    const cfg = await setup(request);
+    if (!cfg) return back("drive_unavailable");
 
-  const { verifier, challenge } = await pkcePair();
-  const state = randomState();
-  const params = new URLSearchParams({
-    client_id: cfg.app.clientId,
-    redirect_uri: `${siteOrigin(request)}/api/gdrive/callback`,
-    response_type: "code",
-    scope: DRIVE_SCOPE,
-    access_type: "offline",
-    prompt: "consent",
-    state,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
+    if (!(await hit(db, `gdconnect:${user.id}`, 20, HOUR)).allowed) return back("too_many");
+
+    const body = await readJson(request);
+    const code = typeof body?.["code"] === "string" ? (body["code"] as string) : null;
+    if (!code) {
+      return back("drive_failed");
+    }
+
+    const result = await connectGdrive(db, cfg.key, cfg.app, cfg.urls, user.id, {
+      code,
+      redirectUri: `postmessage`, // 'postmessage' is required for the GIS Popup flow
+    });
+    return result.ok
+      ? json({ ok: true, email: result.email, driveUserId: result.driveUserId })
+      : back(result.error);
   });
-  return redirect(
-    `https://accounts.google.com/o/oauth2/v2/auth?${params}`,
-    gdConnectCookie(`${state}.${verifier}`, protocol(request), 10 * 60 * 1000),
-  );
 }
 
-/** Where Google sends the writer back to after allowing (or refusing) Drive access. */
-export async function connectCallbackHandler(request: Request) {
-  const clear = gdConnectCookie("", protocol(request), 0);
-  const back = (code: string) => redirect(`/editor?gdrive_error=${code}`, clear);
-  const cfg = await setup(request);
-  const params = new URL(request.url).searchParams;
-  const [state, verifier] = readCookie(request, GD_CONNECT_COOKIE)?.split(".") ?? [];
-  const code = params.get("code");
-  if (!cfg || !state || !verifier || params.get("state") !== state) return back("drive_failed");
-  if (params.get("error") === "access_denied") return back("drive_denied");
-  if (!code) return back("drive_failed");
-
-  const db = await getDb(request);
-  const token = readToken(request);
-  const session = token ? await userForToken(db, token) : null;
-  if (!session) return back("signed_out");
-  const result = await connectGdrive(db, cfg.key, cfg.app, cfg.urls, session.user.id, {
-    code,
-    verifier,
-    redirectUri: `${siteOrigin(request)}/api/gdrive/callback`,
+/** Where Google sends the writer back to after allowing (or refusing) Drive access.
+ * Kept as a 410 Gone — the client-initiated initCodeClient flow replaces the redirect. */
+export async function connectCallbackHandler(_request: Request) {
+  return new Response(JSON.stringify({ error: "feature_removed" }), {
+    status: 410,
+    headers: { "content-type": "application/json" },
   });
-  return result.ok ? redirect("/editor?gdrive=connected", clear) : back(result.error);
+}
+
+/** Mint a fresh access token for the client-side Picker using the sealed refresh token. */
+export async function tokenHandler(request: Request) {
+  return withVerifiedUser(request, async (user, db) => {
+    const cfg = await setup(request);
+    if (!cfg) return json({ error: "feature_unavailable" }, 403);
+
+    const token = await gdriveToken(db, cfg.key, user.id);
+    if (!token || !token.refreshToken) {
+      return json({ error: "drive_not_connected" }, 403);
+    }
+
+    const refreshed = await refreshAccessToken(cfg.app, token, fetch);
+    if (!refreshed) return json({ error: "drive_failed" }, 502);
+
+    return json({ accessToken: refreshed.accessToken, expiresIn: 3599 });
+  });
 }
 
 export const statusHandler = async (request: Request) => {
@@ -129,9 +115,14 @@ export const statusHandler = async (request: Request) => {
   const cfg = await setup(request);
   if (!cfg) return json({ available: false, connected: false });
   return withVerifiedUser(request, async (user, db) => {
+    const status = await connectionStatus(db, user.id);
     return json({
       available: true,
-      ...(await connectionStatus(db, user.id)),
+      ...status,
+      // Expose API key and client ID so the client-side Picker can authenticate directly
+      // with Google (drive.file scope, token minted by this server).
+      apiKey: getEnv(request, "GDRIVE_API_KEY") ?? undefined,
+      clientId: cfg.app.clientId,
     });
   });
 };
@@ -145,87 +136,7 @@ export const disconnectHandler = (request: Request) =>
     return json({ ok: true });
   });
 
-// ---- Drive file browser ----------------------------------------------------------------------
-
-const TEXT_MIME = new Set([
-  "text/markdown",
-  "text/plain",
-  "text/x-markdown",
-  "application/markdown",
-]);
-
-function isImportable(file: { kind: string; mimeType: string; name: string }): boolean {
-  if (file.kind === "folder") return false;
-  if (TEXT_MIME.has(file.mimeType)) return true;
-  return /\.md|\.markdown|\.txt$/i.test(file.name);
-}
-
-/** Calls a Drive API function with the account's token, refreshing once on failure. */
-async function driveCall<T>(
-  db: Db,
-  cfg: { key: CryptoKey; userId: string; app: GDriveApp },
-  fn: (accessToken: string) => Promise<T | null>,
-): Promise<T | null> {
-  const token = await gdriveToken(db, cfg.key, cfg.userId);
-  if (!token) return null;
-  let result = await fn(token.accessToken);
-  if (result !== null) return result;
-  // The call failed (possibly an expired access token): try refreshing once and retry.
-  if (token.refreshToken) {
-    const refreshed = await refreshAccessToken(cfg.app, token, fetch);
-    if (refreshed) {
-      await db
-        .update(googleDriveConnections)
-        .set({
-          tokenSealed: await sealToken(cfg.key, JSON.stringify(refreshed), cfg.userId),
-          updatedAt: Date.now(),
-        })
-        .where(eq(googleDriveConnections.userId, cfg.userId));
-      result = await fn(refreshed.accessToken);
-      if (result !== null) return result;
-    }
-  }
-  return null;
-}
-
-export const filesHandler = (request: Request) =>
-  withVerifiedUser(request, async (user, db) => {
-    const cfg = await setup(request);
-    if (!cfg) return json({ error: "feature_unavailable" }, 403);
-    const pageToken = new URL(request.url).searchParams.get("pageToken") ?? undefined;
-    const pageSize = new URL(request.url).searchParams.get("pageSize");
-    const q = new URL(request.url).searchParams.get("q") ?? undefined;
-    const orderBy = new URL(request.url).searchParams.get("orderBy") ?? undefined;
-    const listInput: {
-      pageToken?: string;
-      pageSize?: number;
-      q?: string;
-      orderBy: string;
-    } = {
-      orderBy: orderBy || "folder,name",
-      ...(q && { q }),
-    };
-    if (pageToken) listInput.pageToken = pageToken;
-    if (pageSize) listInput.pageSize = Number(pageSize);
-    const r = await driveCall(db, { key: cfg.key, userId: user.id, app: cfg.app }, (accessToken) =>
-      listFiles(accessToken, fetch, cfg.urls, listInput),
-    );
-    if (!r) return json({ error: "drive_failed" }, 502);
-    return json({ files: r.files, nextPageToken: r.nextPageToken });
-  });
-
-export const filesDownloadHandler = (request: Request, fileId: string) =>
-  withVerifiedUser(request, async (user, db) => {
-    const cfg = await setup(request);
-    if (!cfg) return json({ error: "feature_unavailable" }, 403);
-    const text = await driveCall(
-      db,
-      { key: cfg.key, userId: user.id, app: cfg.app },
-      (accessToken) => downloadFile(accessToken, fileId, fetch, cfg.urls),
-    );
-    if (text === null) return json({ error: "drive_failed" }, 502);
-    return json({ text });
-  });
+// ---- Destination ------------------------------------------------------------------------------
 
 export const destinationHandler = (request: Request, documentId: string) =>
   withVerifiedUser(request, async (user, db) => {
@@ -259,105 +170,87 @@ export const removeDestinationHandler = (request: Request, documentId: string) =
         ),
       )
       .returning({ driveFileId: googleDriveDestinations.driveFileId });
-    if (!deleted) return json({ error: "not_found" }, 404);
-    return json({ ok: true, driveFileId: deleted.driveFileId });
+    // Idempotent: deleting a destination that doesn't exist is still a success —
+    // imported files may never have had a destination row.
+    return json({ ok: true, driveFileId: deleted?.driveFileId ?? null });
   });
 
-// ---- Import ----------------------------------------------------------------------------------
+/** Check whether a Drive file has already been imported for this user.
+ * Queries googleDriveDestinations for a matching driveFileId + userId.
+ * Returns { conflict: false } if not found, or { conflict: true, existingDocumentId, existingFileName } if found.
+ */
+export const checkDestinationHandler = (request: Request) =>
+  withVerifiedUser(request, async (user, db) => {
+    const url = new URL(request.url);
+    const driveFileId = url.searchParams.get("driveFileId");
+    if (!driveFileId) return json({ error: "invalid" }, 400);
 
-export type ImportResult =
-  | { fileId: string; ok: true; id: string; title: string; driveFileId: string }
-  | { fileId: string; ok: false; error: string };
+    const [dest] = await db
+      .select({
+        documentId: googleDriveDestinations.documentId,
+        fileName: googleDriveDestinations.fileName,
+      })
+      .from(googleDriveDestinations)
+      .where(
+        and(
+          eq(googleDriveDestinations.driveFileId, driveFileId),
+          eq(googleDriveDestinations.userId, user.id),
+        ),
+      );
 
-export const importHandler = (request: Request) =>
+    if (!dest) return json({ conflict: false });
+    return json({
+      conflict: true,
+      existingDocumentId: dest.documentId,
+      existingFileName: dest.fileName,
+    });
+  });
+
+/** Record a Drive destination for a document without uploading to Drive.
+ * Used when a file is imported from Google Drive: links the local document to
+ * the source Drive file so deleting the document cleans up its destination row.
+ */
+export const recordDestinationHandler = (request: Request, documentId: string) =>
   withVerifiedUser(request, async (user, db) => {
     const cfg = await setup(request);
     if (!cfg) return json({ error: "feature_unavailable" }, 403);
-    const limits = await limitsFor(request, db, user.id);
-    const t = await hit(db, `gdriveimport:${user.id}`, limits.gdrive_imports_per_hour, HOUR);
-    if (!t.allowed) return tooMany(t.retryAfter);
+
     const body = await readJson(request);
-    const fileIds = Array.isArray(body?.["fileIds"]) ? (body["fileIds"] as string[]) : null;
-    if (!fileIds || fileIds.length === 0 || fileIds.length > MAX_IMPORT_FILES)
-      return json({ error: "invalid" }, 400);
+    const driveFileId =
+      typeof body?.["driveFileId"] === "string" ? (body["driveFileId"] as string) : null;
+    const fileName = typeof body?.["fileName"] === "string" ? (body["fileName"] as string) : null;
+    const folderId =
+      typeof body?.["folderId"] === "string" ? (body["folderId"] as string) : undefined;
+    const folderName =
+      typeof body?.["folderName"] === "string"
+        ? (body["folderName"] as string)
+        : DEFAULT_FOLDER_NAME;
+    const webViewLink =
+      typeof body?.["webViewLink"] === "string" ? (body["webViewLink"] as string) : "";
 
-    const now = Date.now();
-    const maxBytesRaw = getEnv(request, MAX_GDRIVE_IMPORT_BYTES_ENV);
-    const maxBytes = maxBytesRaw !== undefined ? Number(maxBytesRaw) : DEFAULT_MAX_IMPORT_BYTES;
-    const results: ImportResult[] = [];
-    for (const fileId of fileIds) {
-      results.push(await importOne(db, cfg, user.id, fileId, maxBytes, now));
-    }
-    return json({ results });
-  });
+    if (!driveFileId || !fileName) return json({ error: "invalid" }, 400);
 
-async function importOne(
-  db: Db,
-  cfg: { key: CryptoKey; urls: ReturnType<typeof gdriveUrls>; app: GDriveApp },
-  userId: string,
-  fileId: string,
-  maxBytes: number,
-  now: number,
-): Promise<ImportResult> {
-  if (!Number.isFinite(maxBytes) || maxBytes < 0)
-    return { fileId, ok: false, error: "drive_failed" };
-
-  const meta = await driveCall(db, { key: cfg.key, userId, app: cfg.app }, (accessToken) =>
-    getFile(accessToken, fileId, fetch, cfg.urls),
-  );
-  if (!meta) return { fileId, ok: false, error: "drive_not_found" };
-  if (!isImportable(meta)) return { fileId, ok: false, error: "not_importable" };
-
-  const text = await driveCall(db, { key: cfg.key, userId, app: cfg.app }, (accessToken) =>
-    downloadFile(accessToken, fileId, fetch, cfg.urls),
-  );
-  if (text === null) return { fileId, ok: false, error: "drive_failed" };
-  const encoder = new TextEncoder();
-  if (encoder.encode(text).length > maxBytes) return { fileId, ok: false, error: "too_large" };
-
-  const id = crypto.randomUUID().slice(0, 8);
-  const title = meta.name.replace(/\.(md|markdown|txt)$/i, "") || "Untitled";
-  const parents = (meta as { parents?: string[] }).parents ?? [];
-  const folderId = parents[0] ?? "root";
-  let folderName = folderId === "root" ? "My Drive" : folderId;
-  if (folderId !== "root") {
-    const folderMeta = await driveCall(db, { key: cfg.key, userId, app: cfg.app }, (accessToken) =>
-      getFile(accessToken, folderId, fetch, cfg.urls),
-    );
-    if (folderMeta) folderName = folderMeta.name;
-  }
-  const fileName = meta.name;
-  const webViewLink = (meta as { webViewLink?: string }).webViewLink ?? "";
-
-  await db
-    .insert(googleDriveDestinations)
-    .values({
-      userId,
-      documentId: id,
-      driveFileId: fileId,
-      folderId,
+    await upsertDestination(
+      db,
+      { key: cfg.key },
+      user.id,
+      documentId,
+      driveFileId,
       folderName,
       fileName,
       webViewLink,
-      savedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [googleDriveDestinations.documentId, googleDriveDestinations.userId],
-      set: { driveFileId: fileId, folderId, folderName, fileName, webViewLink, savedAt: now },
-    });
+      Date.now(),
+      folderId,
+    );
+    return json({ ok: true });
+  });
 
-  return { fileId, ok: true, id, title, driveFileId: fileId };
-}
-
-// ---- Upload ----------------------------------------------------------------------------------
+// ---- Upload (save again / overwrite app-created file) -----------------------------------------
 
 export type UploadResult = { driveFileId: string; webViewLink: string; fileName: string };
 
-/** Escape a value embedded in a Google Drive API query string literal. */
-function escapeDriveQueryValue(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-}
-
+/** Overwrite an app-created Drive file's content. Used for "Save again" and for recording
+ * a destination after the browser creates a new file via the Picker. */
 export const uploadHandler = (request: Request) =>
   withVerifiedUser(request, async (user, db) => {
     const cfg = await setup(request);
@@ -369,213 +262,93 @@ export const uploadHandler = (request: Request) =>
     const documentId =
       typeof body?.["documentId"] === "string" ? (body["documentId"] as string) : null;
     const content = typeof body?.["content"] === "string" ? (body["content"] as string) : null;
-    const folderId =
-      typeof body?.["folderId"] === "string" ? (body["folderId"] as string) : undefined;
     const fileName = typeof body?.["fileName"] === "string" ? (body["fileName"] as string) : null;
     const overwriteFileId =
       typeof body?.["overwriteFileId"] === "string"
         ? (body["overwriteFileId"] as string)
         : undefined;
-    if (!documentId || content === null) return json({ error: "invalid" }, 400);
+    if (!documentId || content === null || !overwriteFileId) return json({ error: "invalid" }, 400);
 
     const now = Date.now();
 
-    // Explicit overwrite of an existing Drive file (user chose "overwrite" on name collision).
-    if (overwriteFileId) {
-      const overwriteFileName = fileName?.trim();
-      if (!overwriteFileName) return json({ error: "invalid" }, 400);
+    const overwriteFileName = fileName?.trim();
+    if (!overwriteFileName) return json({ error: "invalid" }, 400);
 
-      const updated = await driveCall(
-        db,
-        { key: cfg.key, userId: user.id, app: cfg.app },
-        (accessToken) =>
-          updateFile(
-            accessToken,
-            overwriteFileId,
-            fetch,
-            cfg.urls,
-            content,
-            undefined,
-            undefined,
-            overwriteFileName,
-          ),
-      );
-      if (!updated) return json({ error: "drive_failed" }, 502);
-      const folderNameForOverwrite = folderId === undefined ? "My Drive" : folderId;
-      let resolvedFolderName = folderNameForOverwrite;
-      if (folderId !== undefined) {
-        const folderMeta = await driveCall(
-          db,
-          { key: cfg.key, userId: user.id, app: cfg.app },
-          (accessToken) => getFile(accessToken, folderId, fetch, cfg.urls),
-        );
-        if (folderMeta) resolvedFolderName = folderMeta.name;
-      }
-      // Clear any other documents' references to this Drive file so they don't
-      // silently overwrite it later without a name-collision prompt.
-      await db
-        .delete(googleDriveDestinations)
-        .where(
-          and(
-            eq(googleDriveDestinations.driveFileId, overwriteFileId),
-            eq(googleDriveDestinations.userId, user.id),
-          ),
-        );
-      await upsertDestination(
-        db,
-        cfg,
-        user.id,
-        documentId,
-        overwriteFileId,
-        resolvedFolderName,
-        overwriteFileName,
-        "",
-        now,
-        folderId,
-      );
-      return json({
-        result: {
-          driveFileId: overwriteFileId,
-          webViewLink: "",
-          fileName: overwriteFileName,
-        },
-      });
-    }
+    const updated = await driveCallWithRefresh(
+      db,
+      { key: cfg.key, userId: user.id, app: cfg.app },
+      (accessToken) =>
+        updateFile(
+          accessToken,
+          overwriteFileId,
+          fetch,
+          cfg.urls,
+          content,
+          undefined,
+          undefined,
+          overwriteFileName,
+        ),
+    );
+    if (!updated) return json({ error: "drive_failed" }, 502);
 
-    // If this draft already has a Drive destination (e.g. it was imported from Drive),
-    // overwrite that file instead of creating a new one.
-    const [dest] = await db
-      .select()
-      .from(googleDriveDestinations)
+    // Fetch updated file metadata to get the webViewLink
+    const fileMeta = await driveCallWithRefresh(
+      db,
+      { key: cfg.key, userId: user.id, app: cfg.app },
+      (accessToken) => getFile(accessToken, overwriteFileId, fetch, cfg.urls),
+    );
+
+    const parent = fileMeta?.parents?.[0];
+
+    // Look up folder name if a folder id is provided
+    const folderId = typeof body?.["folderId"] === "string" ? (body["folderId"] as string) : parent;
+
+    // Clear any other documents' references to this Drive file.
+    await db
+      .delete(googleDriveDestinations)
       .where(
         and(
-          eq(googleDriveDestinations.documentId, documentId),
+          eq(googleDriveDestinations.driveFileId, overwriteFileId),
           eq(googleDriveDestinations.userId, user.id),
         ),
       );
-    if (dest) {
-      const destinationFileName = fileName?.trim() || dest.fileName;
-      // If the user chose a different folder, move the file in Drive via addParents/removeParents.
-      const newFolderId = folderId;
-      const addParents =
-        folderId !== undefined && folderId !== dest.folderId ? folderId : undefined;
-      const removeParents =
-        folderId === undefined || (folderId !== undefined && folderId !== dest.folderId)
-          ? dest.folderId
-          : undefined;
-      const updated = await driveCall(
-        db,
-        { key: cfg.key, userId: user.id, app: cfg.app },
-        (accessToken) =>
-          updateFile(
-            accessToken,
-            dest.driveFileId,
-            fetch,
-            cfg.urls,
-            content,
-            addParents,
-            removeParents,
-            destinationFileName,
-          ),
-      );
-      if (!updated) return json({ error: "drive_failed" }, 502);
-      let newFolderName = dest.folderName;
-      if (newFolderId !== dest.folderId) {
-        newFolderName = newFolderId === undefined ? "My Drive" : newFolderId;
-        if (newFolderId !== undefined) {
-          const folderMeta = await driveCall(
-            db,
-            { key: cfg.key, userId: user.id, app: cfg.app },
-            (accessToken) => getFile(accessToken, newFolderId, fetch, cfg.urls),
-          );
-          if (folderMeta) newFolderName = folderMeta.name;
-        }
-      }
-      await upsertDestination(
-        db,
-        cfg,
-        user.id,
-        documentId,
-        dest.driveFileId,
-        newFolderName,
-        destinationFileName,
-        dest.webViewLink,
-        now,
-        newFolderId,
-      );
-      return json({
-        result: {
-          driveFileId: dest.driveFileId,
-          webViewLink: dest.webViewLink,
-          fileName: destinationFileName,
-        },
-      });
-    }
-
-    // New save into a chosen folder: check for a name collision first.
-    if (!fileName) return json({ error: "no_destination" }, 409);
-
-    // Look up the actual folder name for the destination record.
-    let folderNameForNew = folderId === undefined ? "My Drive" : folderId;
-    if (folderId !== undefined) {
-      const folderMeta = await driveCall(
-        db,
-        { key: cfg.key, userId: user.id, app: cfg.app },
-        (accessToken) => getFile(accessToken, folderId, fetch, cfg.urls),
-      );
-      if (folderMeta) folderNameForNew = folderMeta.name;
-    }
-
-    const existing = await driveCall(
-      db,
-      { key: cfg.key, userId: user.id, app: cfg.app },
-      (accessToken) =>
-        listFiles(accessToken, fetch, cfg.urls, {
-          ...(folderId !== undefined ? { folderId } : {}),
-          q: `'${escapeDriveQueryValue(folderId ?? "root")}' in parents and name = '${escapeDriveQueryValue(fileName)}' and trashed = false`,
-        }),
-    );
-    const collision = existing?.files?.find((f) => f.name === fileName);
-    if (collision) {
-      return json(
-        {
-          error: "drive_name_collision",
-          existingFile: {
-            id: collision.id,
-            name: collision.name,
-            webViewLink: collision.webViewLink ?? "",
-          },
-        },
-        409,
-      );
-    }
-    const created = await driveCall(
-      db,
-      { key: cfg.key, userId: user.id, app: cfg.app },
-      (accessToken) =>
-        createFile(accessToken, fetch, cfg.urls, {
-          ...(folderId !== undefined ? { folderId } : {}),
-          name: fileName,
-          body: content,
-        }),
-    );
-    if (!created) return json({ error: "drive_failed" }, 502);
     await upsertDestination(
       db,
       cfg,
       user.id,
       documentId,
-      created.id,
-      folderNameForNew,
-      fileName,
-      created.webViewLink,
+      overwriteFileId,
+      DEFAULT_FOLDER_NAME, // for now the scope doesn't allow us fetching the folder name
+      overwriteFileName,
+      fileMeta?.webViewLink ?? "",
       now,
       folderId,
     );
     return json({
-      result: { driveFileId: created.id, webViewLink: created.webViewLink, fileName },
+      result: {
+        driveFileId: overwriteFileId,
+        webViewLink: fileMeta?.webViewLink ?? "",
+        fileName: overwriteFileName,
+      },
     });
   });
+
+/** Calls a Drive API function with a freshly minted access token.
+ *
+ * The sealed token only contains a refresh token (access tokens are short-lived
+ * and minted on demand), so we always refresh first.
+ */
+async function driveCallWithRefresh<T>(
+  db: Db,
+  cfg: { key: CryptoKey; userId: string; app: GDriveApp },
+  fn: (accessToken: string) => Promise<T | null>,
+): Promise<T | null> {
+  const token = await gdriveToken(db, cfg.key, cfg.userId);
+  if (!token || !token.refreshToken) return null;
+  const refreshed = await refreshAccessToken(cfg.app, token, fetch);
+  if (!refreshed) return null;
+  return await fn(refreshed.accessToken);
+}
 
 async function upsertDestination(
   db: Db,
