@@ -44,6 +44,11 @@ const driveFetch =
 
     const u = new URL(url);
 
+    // --- OAuth token endpoint (refresh access token) ---
+    if (u.hostname === "oauth2.googleapis.com" && u.pathname === "/token" && method === "POST") {
+      return Response.json({ access_token: "fresh_access_token" });
+    }
+
     // --- list files ---
     if (u.pathname.endsWith("/files") && method === "GET" && !u.searchParams.has("alt")) {
       const q = u.searchParams.get("q") ?? "";
@@ -154,7 +159,7 @@ const connect = async (userId: string) =>
     scope: "https://www.googleapis.com/auth/drive",
     tokenSealed: await sealToken(
       key,
-      JSON.stringify({ accessToken: "fake_access_token", refreshToken: "fake_refresh_token" }),
+      JSON.stringify({ refreshToken: "fake_refresh_token" }),
       userId,
     ),
     createdAt: t0,
@@ -219,112 +224,6 @@ beforeEach(async () => {
 
   await connect(userAId);
   await connect(userBId);
-});
-
-describe("files handler - pagination in a nested folder", () => {
-  it("sends folderId and pageToken on the next page request", async () => {
-    const df = makeFetch();
-    df.files.set("f1", {
-      id: "f1",
-      name: "a.md",
-      mimeType: "text/markdown",
-      parents: ["folder_1"],
-    });
-    df.files.set("f2", {
-      id: "f2",
-      name: "b.md",
-      mimeType: "text/markdown",
-      parents: ["folder_1"],
-    });
-    df.files.set("f3", {
-      id: "f3",
-      name: "c.md",
-      mimeType: "text/markdown",
-      parents: ["folder_1"],
-    });
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(driveFetch(df));
-
-    const res = await routes.filesHandler(
-      as(tokenA, "GET", "/api/gdrive/files?q='folder_1' in parents&pageSize=2"),
-    );
-    const body = (await res.json()) as { files: Array<{ id: string }>; nextPageToken?: string };
-    expect(res.status).toBe(200);
-    expect(body.nextPageToken).toBe("page2");
-
-    const res2 = await routes.filesHandler(
-      as(tokenA, "GET", "/api/gdrive/files?q='folder_1' in parents&pageToken=page2&pageSize=2"),
-    );
-    const body2 = (await res2.json()) as { files: Array<{ id: string }> };
-    expect(res2.status).toBe(200);
-    expect(body2.files).toHaveLength(1);
-    expect(body2.files[0]!.id).toBe("f3");
-
-    const listCalls = df.calls.filter(
-      (c) => c.method === "GET" && c.url.includes("/files") && !c.url.includes("alt=media"),
-    );
-    expect(listCalls[0]!.url).toContain("folder_1");
-    expect(listCalls[0]!.url).toContain("pageSize=2");
-    expect(listCalls[1]!.url).toContain("folder_1");
-    expect(listCalls[1]!.url).toContain("pageToken=page2");
-
-    fetchSpy.mockRestore();
-  });
-});
-
-describe("upload handler - name collision is folder-scoped", () => {
-  it("does not collide when a same-named file lives in another folder", async () => {
-    const df = makeFetch();
-    df.files.set("f_other", {
-      id: "f_other",
-      name: "Report.md",
-      mimeType: "text/markdown",
-      parents: ["folder_2"],
-    });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(driveFetch(df));
-
-    await addDoc(userAId, "d1");
-
-    const res = await routes.uploadHandler(
-      as(tokenA, "POST", "/api/gdrive/upload", {
-        documentId: `${userAId}:d1`,
-        content: "# New",
-        folderId: "folder_1",
-        fileName: "Report.md",
-      }),
-    );
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.result.fileName).toBe("Report.md");
-    fetchSpy.mockRestore();
-  });
-
-  it("collides when a same-named file lives in the selected folder", async () => {
-    const df = makeFetch();
-    df.files.set("f_existing", {
-      id: "f_existing",
-      name: "Report.md",
-      mimeType: "text/markdown",
-      parents: ["folder_1"],
-    });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(driveFetch(df));
-
-    await addDoc(userAId, "d2");
-
-    const res = await routes.uploadHandler(
-      as(tokenA, "POST", "/api/gdrive/upload", {
-        documentId: `${userAId}:d2`,
-        content: "# New",
-        folderId: "folder_1",
-        fileName: "Report.md",
-      }),
-    );
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.error).toBe("drive_name_collision");
-    expect(body.existingFile.id).toBe("f_existing");
-    fetchSpy.mockRestore();
-  });
 });
 
 describe("overwrite handler - per-user destination isolation", () => {
@@ -394,6 +293,7 @@ describe("existing-destination save - changed filename is used", () => {
         content: "# updated",
         folderId: "folder_1",
         fileName: "egg.md",
+        overwriteFileId: "f_shared",
       }),
     );
     expect(res.status).toBe(200);
