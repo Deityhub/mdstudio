@@ -34,6 +34,7 @@ import { Route as ApiAdminPlansRouteImport } from './routes/api/admin.plans'
 import { Route as ApiAdminSettingsRouteImport } from './routes/api/admin.settings'
 import { Route as ApiAdminUsersRouteImport } from './routes/api/admin.users'
 import { Route as ApiAiIntegrationsRouteImport } from './routes/api/ai.integrations'
+import { Route as ApiAiProxyRouteImport } from './routes/api/ai.proxy'
 import { Route as ApiAssetsIdRouteImport } from './routes/api/assets.$id'
 import { Route as ApiAuthEmailRouteImport } from './routes/api/auth/email'
 import { Route as ApiAuthForgotRouteImport } from './routes/api/auth/forgot'
@@ -212,6 +213,11 @@ const ApiAdminUsersRoute = ApiAdminUsersRouteImport.update({
 const ApiAiIntegrationsRoute = ApiAiIntegrationsRouteImport.update({
   id: '/api/ai/integrations',
   path: '/api/ai/integrations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAiProxyRoute = ApiAiProxyRouteImport.update({
+  id: '/api/ai/proxy',
+  path: '/api/ai/proxy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAssetsIdRoute = ApiAssetsIdRouteImport.update({
@@ -520,6 +526,7 @@ export interface FileRoutesByFullPath {
   '/api/admin/settings': typeof ApiAdminSettingsRoute
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/ai/integrations': typeof ApiAiIntegrationsRouteWithChildren
+  '/api/ai/proxy': typeof ApiAiProxyRoute
   '/api/assets/$id': typeof ApiAssetsIdRoute
   '/api/auth/email': typeof ApiAuthEmailRouteWithChildren
   '/api/auth/forgot': typeof ApiAuthForgotRoute
@@ -601,6 +608,7 @@ export interface FileRoutesByTo {
   '/api/admin/settings': typeof ApiAdminSettingsRoute
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/ai/integrations': typeof ApiAiIntegrationsRouteWithChildren
+  '/api/ai/proxy': typeof ApiAiProxyRoute
   '/api/assets/$id': typeof ApiAssetsIdRoute
   '/api/auth/email': typeof ApiAuthEmailRouteWithChildren
   '/api/auth/forgot': typeof ApiAuthForgotRoute
@@ -683,6 +691,7 @@ export interface FileRoutesById {
   '/api/admin/settings': typeof ApiAdminSettingsRoute
   '/api/admin/users': typeof ApiAdminUsersRouteWithChildren
   '/api/ai/integrations': typeof ApiAiIntegrationsRouteWithChildren
+  '/api/ai/proxy': typeof ApiAiProxyRoute
   '/api/assets/$id': typeof ApiAssetsIdRoute
   '/api/auth/email': typeof ApiAuthEmailRouteWithChildren
   '/api/auth/forgot': typeof ApiAuthForgotRoute
@@ -766,6 +775,7 @@ export interface FileRouteTypes {
     | '/api/admin/settings'
     | '/api/admin/users'
     | '/api/ai/integrations'
+    | '/api/ai/proxy'
     | '/api/assets/$id'
     | '/api/auth/email'
     | '/api/auth/forgot'
@@ -847,6 +857,7 @@ export interface FileRouteTypes {
     | '/api/admin/settings'
     | '/api/admin/users'
     | '/api/ai/integrations'
+    | '/api/ai/proxy'
     | '/api/assets/$id'
     | '/api/auth/email'
     | '/api/auth/forgot'
@@ -928,6 +939,7 @@ export interface FileRouteTypes {
     | '/api/admin/settings'
     | '/api/admin/users'
     | '/api/ai/integrations'
+    | '/api/ai/proxy'
     | '/api/assets/$id'
     | '/api/auth/email'
     | '/api/auth/forgot'
@@ -1010,6 +1022,7 @@ export interface RootRouteChildren {
   ApiAdminSettingsRoute: typeof ApiAdminSettingsRoute
   ApiAdminUsersRoute: typeof ApiAdminUsersRouteWithChildren
   ApiAiIntegrationsRoute: typeof ApiAiIntegrationsRouteWithChildren
+  ApiAiProxyRoute: typeof ApiAiProxyRoute
   ApiAuthEmailRoute: typeof ApiAuthEmailRouteWithChildren
   ApiAuthForgotRoute: typeof ApiAuthForgotRoute
   ApiAuthGithubRoute: typeof ApiAuthGithubRouteWithChildren
@@ -1216,6 +1229,13 @@ declare module '@tanstack/react-router' {
       path: '/api/ai/integrations'
       fullPath: '/api/ai/integrations'
       preLoaderRoute: typeof ApiAiIntegrationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/ai/proxy': {
+      id: '/api/ai/proxy'
+      path: '/api/ai/proxy'
+      fullPath: '/api/ai/proxy'
+      preLoaderRoute: typeof ApiAiProxyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/assets/$id': {
@@ -1872,6 +1892,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminSettingsRoute: ApiAdminSettingsRoute,
   ApiAdminUsersRoute: ApiAdminUsersRouteWithChildren,
   ApiAiIntegrationsRoute: ApiAiIntegrationsRouteWithChildren,
+  ApiAiProxyRoute: ApiAiProxyRoute,
   ApiAuthEmailRoute: ApiAuthEmailRouteWithChildren,
   ApiAuthForgotRoute: ApiAuthForgotRoute,
   ApiAuthGithubRoute: ApiAuthGithubRouteWithChildren,

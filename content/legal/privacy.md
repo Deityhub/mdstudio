@@ -4,7 +4,7 @@ title: "Privacy Policy"
 description: "What mdstudio stores and shares: nothing without an account, and only what each feature needs with one, including editing together. No ads, no analytics."
 order: 1
 published: 2026-11-11T16:55:00Z
-updated: 2026-12-09T00:00:00Z
+updated: 2026-12-11T00:00:00Z
 ---
 
 This policy covers the hosted mdstudio at {{site}}, run by the mdstudio maintainers ("we", "us"). If you self-host mdstudio, whoever runs your copy is responsible for your data, and this policy does not apply to it.
@@ -24,7 +24,7 @@ We never receive these. Clearing your browser's site data deletes them.
 
 ## AI helpers
 
-The AI helpers are optional and use your own API key. Your key is kept in memory for the session only, and it is never saved or sent to mdstudio. When you run a helper, the selected text or draft goes directly from your browser to the provider you chose (OpenAI, Anthropic, Google, Ollama or another compatible endpoint). It does not pass through our servers. What the provider does with it is governed by your agreement with them.
+The AI helpers are optional and use your own API key. Your key is kept in your browser's session storage (`sessionStorage`) for the current tab only, and is never saved to `localStorage` or our database. When you run a helper, the selected text or draft goes directly from your browser to the provider you chose (OpenAI, Anthropic, Google, Ollama or another compatible endpoint). If a cloud provider blocks direct browser requests (CORS), mdstudio falls back to a stateless server proxy that forwards the request in transit without logging or storing your key or text; local models like Ollama never use the proxy. What the provider does with your data is governed by your agreement with them.
 
 If you are signed in, the name, provider, address and model of your AI setups are saved to your account so they follow you between devices. The API keys are not.
 
@@ -38,11 +38,16 @@ If you are signed in, the name, provider, address and model of your AI setups ar
 - **Share links and comments:** see below.
 - **Drafts edited together:** see "Editing together" below.
 - **GitHub publishing:** only if you connect it. See below.
+- **Google Drive:** only if you connect it. See below.
 - **Account limits and admin records:** your plan and limits, whether the account is suspended, and a log of admin actions (who did what to which account).
 
 ## Sign-in with Google
 
-When you choose "Continue with Google", we ask Google for three things: your email address, your name and your profile picture, together with your Google account's ID. We use them to create your account or sign you in, and to show your name and picture in the app. We do not ask for access to your Gmail, Drive, Calendar, contacts or anything else in your Google account, and we do not keep the access token Google gives us; it is used once during sign-in and discarded.
+When you choose "Continue with Google", we ask Google for three things: your email address, your name and your profile picture, together with your Google account's ID. We use them to create your account or sign you in, and to show your name and picture in the app. Sign-in does not ask for access to your Gmail, Drive, Calendar, contacts or anything else in your Google account, and we do not keep the sign-in access token Google gives us; it is used once during sign-in and discarded.
+
+## Connecting Google Drive
+
+Connecting Google Drive is a separate, optional step that you start yourself. It asks Google for permission to list folders and Markdown files in your Drive, read the files you choose to import, and create or update Markdown files in the folder you select. We store the resulting OAuth access and refresh tokens encrypted, along with the Drive file ID, filename and folder metadata needed to remember where a draft was saved. They are used only when you browse, import or save to Google Drive. You can disconnect at any time, which revokes the token at Google and deletes it from our database.
 
 mdstudio's use and transfer to any other app of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We do not use this information for advertising, we do not sell it, and we do not let people read it except as needed to run your account, to provide support you ask for, to keep the service secure, or to follow the law.
 
@@ -115,7 +120,7 @@ We do not sell personal data. Data goes only to the services needed to run mdstu
 - Sessions: 24 hours, renewed while you use the site, and never more than 5 days after you signed in.
 - Email confirmation links: 24 hours. Password reset links: 1 hour.
 - Live editing rooms: until you stop live editing or delete the draft.
-- When an account is deleted, its drafts, versions, share links, comments, live editing rooms, GitHub connection and sessions are deleted with it. Cloudflare keeps short-lived database backups, so deleted data can remain in them for a limited time (up to 30 days).
+- When an account is deleted, its drafts, versions, share links, comments, live editing rooms, GitHub and Google Drive connections, and sessions are deleted with it. Cloudflare keeps short-lived database backups, so deleted data can remain in them for a limited time (up to 30 days).
 
 ## Your choices and rights
 
@@ -125,7 +130,7 @@ Depending on where you live (for example in the EU, the UK or California), you m
 
 ## Security
 
-Passwords are stored as salted hashes, session and email tokens are stored as hashes, GitHub tokens are encrypted, and everything is served over HTTPS. No system is completely secure. If you find a vulnerability, please report it to [{{contact}}](mailto:{{contact}}).
+Passwords are stored as salted hashes, session and email tokens are stored as hashes, GitHub and Google Drive tokens are encrypted, and everything is served over HTTPS. No system is completely secure. If you find a vulnerability, please report it to [{{contact}}](mailto:{{contact}}).
 
 ## Changes
 
