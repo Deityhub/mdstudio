@@ -49,6 +49,11 @@ import { Route as ApiAuthResetRouteImport } from './routes/api/auth/reset'
 import { Route as ApiAuthSignupRouteImport } from './routes/api/auth/signup'
 import { Route as ApiAuthVerifyRouteImport } from './routes/api/auth/verify'
 import { Route as ApiCollabIdRouteImport } from './routes/api/collab.$id'
+import { Route as ApiGdriveConnectRouteImport } from './routes/api/gdrive.connect'
+import { Route as ApiGdriveConnectionRouteImport } from './routes/api/gdrive.connection'
+import { Route as ApiGdriveDisconnectRouteImport } from './routes/api/gdrive.disconnect'
+import { Route as ApiGdriveTokenRouteImport } from './routes/api/gdrive.token'
+import { Route as ApiGdriveUploadRouteImport } from './routes/api/gdrive.upload'
 import { Route as ApiGithubConnectRouteImport } from './routes/api/github.connect'
 import { Route as ApiGithubConnectionRouteImport } from './routes/api/github.connection'
 import { Route as ApiGithubPublishRouteImport } from './routes/api/github.publish'
@@ -67,6 +72,8 @@ import { Route as ApiAuthVerifyResendRouteImport } from './routes/api/auth/verif
 import { Route as ApiCollabIdEditorsRouteImport } from './routes/api/collab.$id.editors'
 import { Route as ApiCollabLinkSlugRouteImport } from './routes/api/collab.link.$slug'
 import { Route as ApiDocumentsIdRevisionsRouteImport } from './routes/api/documents.$id.revisions'
+import { Route as ApiGdriveDestinationDocumentIdRouteImport } from './routes/api/gdrive.destination.$documentId'
+import { Route as ApiGdriveDestinationCheckRouteImport } from './routes/api/gdrive.destination.check'
 import { Route as ApiGithubPublicationsIdRouteImport } from './routes/api/github.publications.$id'
 import { Route as ApiSSlugCommentsRouteImport } from './routes/api/s.$slug.comments'
 import { Route as ApiShareIdCommentsRouteImport } from './routes/api/share.$id.comments'
@@ -283,6 +290,31 @@ const ApiCollabIdRoute = ApiCollabIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => ApiCollabRoute,
 } as any)
+const ApiGdriveConnectRoute = ApiGdriveConnectRouteImport.update({
+  id: '/api/gdrive/connect',
+  path: '/api/gdrive/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGdriveConnectionRoute = ApiGdriveConnectionRouteImport.update({
+  id: '/api/gdrive/connection',
+  path: '/api/gdrive/connection',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGdriveDisconnectRoute = ApiGdriveDisconnectRouteImport.update({
+  id: '/api/gdrive/disconnect',
+  path: '/api/gdrive/disconnect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGdriveTokenRoute = ApiGdriveTokenRouteImport.update({
+  id: '/api/gdrive/token',
+  path: '/api/gdrive/token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGdriveUploadRoute = ApiGdriveUploadRouteImport.update({
+  id: '/api/gdrive/upload',
+  path: '/api/gdrive/upload',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiGithubConnectRoute = ApiGithubConnectRouteImport.update({
   id: '/api/github/connect',
   path: '/api/github/connect',
@@ -373,6 +405,18 @@ const ApiDocumentsIdRevisionsRoute = ApiDocumentsIdRevisionsRouteImport.update({
   path: '/api/documents/$id/revisions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGdriveDestinationDocumentIdRoute =
+  ApiGdriveDestinationDocumentIdRouteImport.update({
+    id: '/api/gdrive/destination/$documentId',
+    path: '/api/gdrive/destination/$documentId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiGdriveDestinationCheckRoute =
+  ApiGdriveDestinationCheckRouteImport.update({
+    id: '/api/gdrive/destination/check',
+    path: '/api/gdrive/destination/check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiGithubPublicationsIdRoute = ApiGithubPublicationsIdRouteImport.update({
   id: '/api/github/publications/$id',
   path: '/api/github/publications/$id',
@@ -497,6 +541,11 @@ export interface FileRoutesByFullPath {
   '/api/auth/signup': typeof ApiAuthSignupRoute
   '/api/auth/verify': typeof ApiAuthVerifyRouteWithChildren
   '/api/collab/$id': typeof ApiCollabIdRouteWithChildren
+  '/api/gdrive/connect': typeof ApiGdriveConnectRoute
+  '/api/gdrive/connection': typeof ApiGdriveConnectionRoute
+  '/api/gdrive/disconnect': typeof ApiGdriveDisconnectRoute
+  '/api/gdrive/token': typeof ApiGdriveTokenRoute
+  '/api/gdrive/upload': typeof ApiGdriveUploadRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/connection': typeof ApiGithubConnectionRoute
   '/api/github/publish': typeof ApiGithubPublishRoute
@@ -515,6 +564,8 @@ export interface FileRoutesByFullPath {
   '/api/collab/$id/editors': typeof ApiCollabIdEditorsRouteWithChildren
   '/api/collab/link/$slug': typeof ApiCollabLinkSlugRoute
   '/api/documents/$id/revisions': typeof ApiDocumentsIdRevisionsRouteWithChildren
+  '/api/gdrive/destination/$documentId': typeof ApiGdriveDestinationDocumentIdRoute
+  '/api/gdrive/destination/check': typeof ApiGdriveDestinationCheckRoute
   '/api/github/publications/$id': typeof ApiGithubPublicationsIdRoute
   '/api/s/$slug/comments': typeof ApiSSlugCommentsRouteWithChildren
   '/api/share/$id/comments': typeof ApiShareIdCommentsRouteWithChildren
@@ -572,6 +623,11 @@ export interface FileRoutesByTo {
   '/api/auth/signup': typeof ApiAuthSignupRoute
   '/api/auth/verify': typeof ApiAuthVerifyRouteWithChildren
   '/api/collab/$id': typeof ApiCollabIdRouteWithChildren
+  '/api/gdrive/connect': typeof ApiGdriveConnectRoute
+  '/api/gdrive/connection': typeof ApiGdriveConnectionRoute
+  '/api/gdrive/disconnect': typeof ApiGdriveDisconnectRoute
+  '/api/gdrive/token': typeof ApiGdriveTokenRoute
+  '/api/gdrive/upload': typeof ApiGdriveUploadRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/connection': typeof ApiGithubConnectionRoute
   '/api/github/publish': typeof ApiGithubPublishRoute
@@ -590,6 +646,8 @@ export interface FileRoutesByTo {
   '/api/collab/$id/editors': typeof ApiCollabIdEditorsRouteWithChildren
   '/api/collab/link/$slug': typeof ApiCollabLinkSlugRoute
   '/api/documents/$id/revisions': typeof ApiDocumentsIdRevisionsRouteWithChildren
+  '/api/gdrive/destination/$documentId': typeof ApiGdriveDestinationDocumentIdRoute
+  '/api/gdrive/destination/check': typeof ApiGdriveDestinationCheckRoute
   '/api/github/publications/$id': typeof ApiGithubPublicationsIdRoute
   '/api/s/$slug/comments': typeof ApiSSlugCommentsRouteWithChildren
   '/api/share/$id/comments': typeof ApiShareIdCommentsRouteWithChildren
@@ -648,6 +706,11 @@ export interface FileRoutesById {
   '/api/auth/signup': typeof ApiAuthSignupRoute
   '/api/auth/verify': typeof ApiAuthVerifyRouteWithChildren
   '/api/collab/$id': typeof ApiCollabIdRouteWithChildren
+  '/api/gdrive/connect': typeof ApiGdriveConnectRoute
+  '/api/gdrive/connection': typeof ApiGdriveConnectionRoute
+  '/api/gdrive/disconnect': typeof ApiGdriveDisconnectRoute
+  '/api/gdrive/token': typeof ApiGdriveTokenRoute
+  '/api/gdrive/upload': typeof ApiGdriveUploadRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
   '/api/github/connection': typeof ApiGithubConnectionRoute
   '/api/github/publish': typeof ApiGithubPublishRoute
@@ -666,6 +729,8 @@ export interface FileRoutesById {
   '/api/collab/$id/editors': typeof ApiCollabIdEditorsRouteWithChildren
   '/api/collab/link/$slug': typeof ApiCollabLinkSlugRoute
   '/api/documents/$id/revisions': typeof ApiDocumentsIdRevisionsRouteWithChildren
+  '/api/gdrive/destination/$documentId': typeof ApiGdriveDestinationDocumentIdRoute
+  '/api/gdrive/destination/check': typeof ApiGdriveDestinationCheckRoute
   '/api/github/publications/$id': typeof ApiGithubPublicationsIdRoute
   '/api/s/$slug/comments': typeof ApiSSlugCommentsRouteWithChildren
   '/api/share/$id/comments': typeof ApiShareIdCommentsRouteWithChildren
@@ -725,6 +790,11 @@ export interface FileRouteTypes {
     | '/api/auth/signup'
     | '/api/auth/verify'
     | '/api/collab/$id'
+    | '/api/gdrive/connect'
+    | '/api/gdrive/connection'
+    | '/api/gdrive/disconnect'
+    | '/api/gdrive/token'
+    | '/api/gdrive/upload'
     | '/api/github/connect'
     | '/api/github/connection'
     | '/api/github/publish'
@@ -743,6 +813,8 @@ export interface FileRouteTypes {
     | '/api/collab/$id/editors'
     | '/api/collab/link/$slug'
     | '/api/documents/$id/revisions'
+    | '/api/gdrive/destination/$documentId'
+    | '/api/gdrive/destination/check'
     | '/api/github/publications/$id'
     | '/api/s/$slug/comments'
     | '/api/share/$id/comments'
@@ -800,6 +872,11 @@ export interface FileRouteTypes {
     | '/api/auth/signup'
     | '/api/auth/verify'
     | '/api/collab/$id'
+    | '/api/gdrive/connect'
+    | '/api/gdrive/connection'
+    | '/api/gdrive/disconnect'
+    | '/api/gdrive/token'
+    | '/api/gdrive/upload'
     | '/api/github/connect'
     | '/api/github/connection'
     | '/api/github/publish'
@@ -818,6 +895,8 @@ export interface FileRouteTypes {
     | '/api/collab/$id/editors'
     | '/api/collab/link/$slug'
     | '/api/documents/$id/revisions'
+    | '/api/gdrive/destination/$documentId'
+    | '/api/gdrive/destination/check'
     | '/api/github/publications/$id'
     | '/api/s/$slug/comments'
     | '/api/share/$id/comments'
@@ -875,6 +954,11 @@ export interface FileRouteTypes {
     | '/api/auth/signup'
     | '/api/auth/verify'
     | '/api/collab/$id'
+    | '/api/gdrive/connect'
+    | '/api/gdrive/connection'
+    | '/api/gdrive/disconnect'
+    | '/api/gdrive/token'
+    | '/api/gdrive/upload'
     | '/api/github/connect'
     | '/api/github/connection'
     | '/api/github/publish'
@@ -893,6 +977,8 @@ export interface FileRouteTypes {
     | '/api/collab/$id/editors'
     | '/api/collab/link/$slug'
     | '/api/documents/$id/revisions'
+    | '/api/gdrive/destination/$documentId'
+    | '/api/gdrive/destination/check'
     | '/api/github/publications/$id'
     | '/api/s/$slug/comments'
     | '/api/share/$id/comments'
@@ -949,6 +1035,11 @@ export interface RootRouteChildren {
   ApiAuthResetRoute: typeof ApiAuthResetRoute
   ApiAuthSignupRoute: typeof ApiAuthSignupRoute
   ApiAuthVerifyRoute: typeof ApiAuthVerifyRouteWithChildren
+  ApiGdriveConnectRoute: typeof ApiGdriveConnectRoute
+  ApiGdriveConnectionRoute: typeof ApiGdriveConnectionRoute
+  ApiGdriveDisconnectRoute: typeof ApiGdriveDisconnectRoute
+  ApiGdriveTokenRoute: typeof ApiGdriveTokenRoute
+  ApiGdriveUploadRoute: typeof ApiGdriveUploadRoute
   ApiGithubConnectRoute: typeof ApiGithubConnectRoute
   ApiGithubConnectionRoute: typeof ApiGithubConnectionRoute
   ApiGithubPublishRoute: typeof ApiGithubPublishRoute
@@ -957,6 +1048,8 @@ export interface RootRouteChildren {
   ApiSyncPushRoute: typeof ApiSyncPushRoute
   ApiAuthLinksProviderRoute: typeof ApiAuthLinksProviderRoute
   ApiDocumentsIdRevisionsRoute: typeof ApiDocumentsIdRevisionsRouteWithChildren
+  ApiGdriveDestinationDocumentIdRoute: typeof ApiGdriveDestinationDocumentIdRoute
+  ApiGdriveDestinationCheckRoute: typeof ApiGdriveDestinationCheckRoute
   ApiGithubPublicationsIdRoute: typeof ApiGithubPublicationsIdRoute
   ApiSSlugCommentsRoute: typeof ApiSSlugCommentsRouteWithChildren
 }
@@ -1243,6 +1336,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollabIdRouteImport
       parentRoute: typeof ApiCollabRoute
     }
+    '/api/gdrive/connect': {
+      id: '/api/gdrive/connect'
+      path: '/api/gdrive/connect'
+      fullPath: '/api/gdrive/connect'
+      preLoaderRoute: typeof ApiGdriveConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/gdrive/connection': {
+      id: '/api/gdrive/connection'
+      path: '/api/gdrive/connection'
+      fullPath: '/api/gdrive/connection'
+      preLoaderRoute: typeof ApiGdriveConnectionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/gdrive/disconnect': {
+      id: '/api/gdrive/disconnect'
+      path: '/api/gdrive/disconnect'
+      fullPath: '/api/gdrive/disconnect'
+      preLoaderRoute: typeof ApiGdriveDisconnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/gdrive/token': {
+      id: '/api/gdrive/token'
+      path: '/api/gdrive/token'
+      fullPath: '/api/gdrive/token'
+      preLoaderRoute: typeof ApiGdriveTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/gdrive/upload': {
+      id: '/api/gdrive/upload'
+      path: '/api/gdrive/upload'
+      fullPath: '/api/gdrive/upload'
+      preLoaderRoute: typeof ApiGdriveUploadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/github/connect': {
       id: '/api/github/connect'
       path: '/api/github/connect'
@@ -1367,6 +1495,20 @@ declare module '@tanstack/react-router' {
       path: '/api/documents/$id/revisions'
       fullPath: '/api/documents/$id/revisions'
       preLoaderRoute: typeof ApiDocumentsIdRevisionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/gdrive/destination/$documentId': {
+      id: '/api/gdrive/destination/$documentId'
+      path: '/api/gdrive/destination/$documentId'
+      fullPath: '/api/gdrive/destination/$documentId'
+      preLoaderRoute: typeof ApiGdriveDestinationDocumentIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/gdrive/destination/check': {
+      id: '/api/gdrive/destination/check'
+      path: '/api/gdrive/destination/check'
+      fullPath: '/api/gdrive/destination/check'
+      preLoaderRoute: typeof ApiGdriveDestinationCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/github/publications/$id': {
@@ -1763,6 +1905,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthResetRoute: ApiAuthResetRoute,
   ApiAuthSignupRoute: ApiAuthSignupRoute,
   ApiAuthVerifyRoute: ApiAuthVerifyRouteWithChildren,
+  ApiGdriveConnectRoute: ApiGdriveConnectRoute,
+  ApiGdriveConnectionRoute: ApiGdriveConnectionRoute,
+  ApiGdriveDisconnectRoute: ApiGdriveDisconnectRoute,
+  ApiGdriveTokenRoute: ApiGdriveTokenRoute,
+  ApiGdriveUploadRoute: ApiGdriveUploadRoute,
   ApiGithubConnectRoute: ApiGithubConnectRoute,
   ApiGithubConnectionRoute: ApiGithubConnectionRoute,
   ApiGithubPublishRoute: ApiGithubPublishRoute,
@@ -1771,6 +1918,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSyncPushRoute: ApiSyncPushRoute,
   ApiAuthLinksProviderRoute: ApiAuthLinksProviderRoute,
   ApiDocumentsIdRevisionsRoute: ApiDocumentsIdRevisionsRouteWithChildren,
+  ApiGdriveDestinationDocumentIdRoute: ApiGdriveDestinationDocumentIdRoute,
+  ApiGdriveDestinationCheckRoute: ApiGdriveDestinationCheckRoute,
   ApiGithubPublicationsIdRoute: ApiGithubPublicationsIdRoute,
   ApiSSlugCommentsRoute: ApiSSlugCommentsRouteWithChildren,
 }

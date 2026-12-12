@@ -3,7 +3,7 @@
 
 import { GUIDES, guidePath, type Guide } from "./guides";
 import { LEGAL_PAGES, legalPath } from "./legal";
-import { BRAND, FAQ, FEATURE_LIST, LONG_DESCRIPTION, type Faq } from "./seo-content";
+import { FAQ, FEATURE_LIST, LONG_DESCRIPTION, type Faq } from "./seo-content";
 
 export { SITE } from "./site";
 import { SITE } from "./site";

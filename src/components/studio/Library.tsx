@@ -24,6 +24,8 @@ import {
   Share2,
   Users,
   LogOut,
+  Save,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +52,10 @@ import {
   resolveFolder,
 } from "@/lib/storage/library";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import { useGDrive } from "@/lib/gdrive/hooks";
+import { saveDraftToDrive } from "@/lib/gdrive/saveFlow";
+import { defaultFileName } from "@/lib/gdrive/protocol";
 
 const DRAG_TYPE = "application/x-mdstudio-draft";
 
@@ -231,6 +237,8 @@ export function Library({
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [folderRename, setFolderRename] = useState("");
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
+  const gdrive = useGDrive();
+  const [saveToDrivePending, setSaveToDrivePending] = useState<MdDocument | null>(null);
 
   const deferredQuery = useDeferredValue(query);
   const known = useMemo(() => allTags(docs), [docs]);
@@ -272,6 +280,32 @@ export function Library({
       onMove(dropped, folder);
       reveal(folder);
     }
+  };
+
+  const handleGDriveFileSave = (doc: MdDocument) => {
+    setSaveToDrivePending(doc);
+    const toastId = toast.loading(`Saving "${doc.title}" to Google Drive...`);
+
+    saveDraftToDrive({
+      documentId: doc.id,
+      content: doc.content,
+      defaultFileName: defaultFileName(doc.title ?? "Untitled"),
+      onSaveSuccess: (result) => {
+        const fileName = result.fileName ?? doc.title ?? "Untitled";
+        setSaveToDrivePending(null);
+        toast.success(`Saved "${fileName}" to Google Drive`, { id: toastId });
+      },
+      onCancel: () => {
+        setSaveToDrivePending(null);
+        toast.info(`Save to Google Drive cancelled`, { id: toastId });
+      },
+      onSaveError: (error) => {
+        setSaveToDrivePending(null);
+        toast.error(error instanceof Error ? error.message : "Failed to save to Google Drive", {
+          id: toastId,
+        });
+      },
+    });
   };
 
   const row = (d: MdDocument) => (
@@ -344,10 +378,7 @@ export function Library({
             <div className="flex items-center gap-1 text-sm font-medium">
               <span className="truncate">{d.title}</span>
               {cloud?.ids.has(d.id) && (
-                <Cloud
-                  className="size-3 shrink-0 text-muted-foreground"
-                  aria-label="Stored in your cloud"
-                />
+                <Cloud className="size-3 shrink-0 text-primary" aria-label="Stored in your cloud" />
               )}
               {cloud?.live?.has(d.id) && (
                 <Users
@@ -420,6 +451,19 @@ export function Library({
                     {cloud.ids.size >= cloud.limit ? "Cloud is full" : "Save to cloud"}
                   </DropdownMenuItem>
                 ))}
+              {gdrive.connected && (
+                <DropdownMenuItem
+                  disabled={saveToDrivePending?.id === d.id}
+                  onSelect={() => handleGDriveFileSave(d)}
+                >
+                  {saveToDrivePending?.id === d.id ? (
+                    <Loader2 className="size-3.5" />
+                  ) : (
+                    <Save className="size-3.5" />
+                  )}
+                  Save to Google Drive
+                </DropdownMenuItem>
+              )}
               {cloud?.onShare && cloud.ids.has(d.id) && (
                 <DropdownMenuItem onSelect={() => cloud.onShare?.(d)}>
                   <Share2 className="size-3.5" /> Share

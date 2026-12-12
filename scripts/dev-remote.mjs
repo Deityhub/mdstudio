@@ -63,6 +63,10 @@ const secrets = {
       "MAIL_FROM",
       "TURNSTILE_SECRET",
       "TURNSTILE_SITE_KEY",
+      "GDRIVE_CLIENT_ID",
+      "GDRIVE_CLIENT_SECRET",
+      "GDRIVE_TOKEN_KEY",
+      "GDRIVE_API_KEY",
     ].map((name) => [name, pick(name)]),
   ),
 };

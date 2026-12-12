@@ -7,6 +7,7 @@ import {
   auditLog,
   documentEditors,
   documents,
+  googleDriveDestinations,
   githubConnections,
   sessions,
   shareLinks,
@@ -388,5 +389,17 @@ export async function removeDraft(db: Db, userId: string, localId: string, now =
   await deleteRevisions(db, docId);
   await removeShareOf(db, docId);
   await removePublicationsOf(db, docId);
+  // A deleted draft takes its Drive destination with it: the local document no longer exists, so
+  // there is nothing to overwrite or save-as-copy against. Only this user's destination is removed
+  // — a shared draft can live in several users' Drives, each with their own row. The Drive
+  // connection itself stays — it belongs to the user, not to one draft.
+  await db
+    .delete(googleDriveDestinations)
+    .where(
+      and(
+        eq(googleDriveDestinations.documentId, docId),
+        eq(googleDriveDestinations.userId, userId),
+      ),
+    );
   return true;
 }

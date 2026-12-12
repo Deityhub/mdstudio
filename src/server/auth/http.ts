@@ -33,6 +33,13 @@ export const connectCookie = (value: string, protocol: string, maxAgeMs: number)
     protocol === "https:" ? "; Secure" : ""
   }`;
 
+/** For connecting Google Drive: state, verifier and the Drive scopes asked for. */
+export const GD_CONNECT_COOKIE = "mdstudio_gd_connect";
+export const gdConnectCookie = (value: string, protocol: string, maxAgeMs: number) =>
+  `${GD_CONNECT_COOKIE}=${value}; Path=/api/gdrive; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(maxAgeMs / 1000)}${
+    protocol === "https:" ? "; Secure" : ""
+  }`;
+
 /** Cookies are SameSite=Lax; this also refuses a cross-site POST that carries an Origin header. */
 export function sameOrigin(request: Request) {
   const origin = request.headers.get("origin");

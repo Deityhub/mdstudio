@@ -16,7 +16,6 @@ import type { Limits } from "../limits/catalog";
 import { siteOrigin } from "../env";
 import { publish, shareTopic, userTopic } from "../realtime/publish";
 import type { RealtimeEvent } from "@/lib/realtime/protocol";
-import { getMailer } from "../mail";
 import { sendQuietly } from "../mail/quiet";
 import { users } from "../../../infra/db/schema";
 import { eq } from "drizzle-orm";

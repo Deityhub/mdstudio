@@ -5,6 +5,7 @@ import { ChooseCloudDrafts } from "@/components/studio/CloudDialogs";
 import { ManageImages } from "@/components/studio/ManageImages";
 import { useAccount } from "@/lib/account/store";
 import { type GithubStatus, connectUrl, githubApi } from "@/lib/github/api";
+import { useGDrive } from "@/lib/gdrive/hooks";
 import { useCloud } from "@/lib/sync/hooks";
 import { Card } from "@/components/site/AppShell";
 import { SettingsRow } from "./SettingsRow";
@@ -13,10 +14,12 @@ import { SettingsRow } from "./SettingsRow";
 export function ConnectionsSection({ userId }: { userId: string }) {
   const account = useAccount();
   const cloud = useCloud();
+  const gdriveHooks = useGDrive();
   const [picker, setPicker] = useState(false);
   const [images, setImages] = useState(false);
   const [github, setGithub] = useState<GithubStatus | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+
   useEffect(() => {
     if (account.githubPublish) githubApi.status().then(setGithub, () => setGithub(null));
   }, [account.githubPublish]);
@@ -74,6 +77,36 @@ export function ConnectionsSection({ userId }: { userId: string }) {
                   <a href={connectUrl(false)}>Connect</a>
                 </Button>
               )
+            )}
+          </SettingsRow>
+        )}
+        {account.googleDrive && (
+          <SettingsRow
+            title="Google Drive"
+            description={
+              gdriveHooks.connected
+                ? `Connected as ${gdriveHooks.status?.email}.`
+                : "Connect to import from and save drafts to Google Drive."
+            }
+          >
+            {gdriveHooks.connected ? (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={gdriveHooks.disconnecting}
+                onClick={async () => void gdriveHooks.disconnect()}
+              >
+                Disconnect
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={gdriveHooks.connecting}
+                onClick={() => void gdriveHooks.connect()}
+              >
+                Connect
+              </Button>
             )}
           </SettingsRow>
         )}

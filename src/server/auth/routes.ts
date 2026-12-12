@@ -358,6 +358,7 @@ export async function meHandler(request: Request) {
     signupsOpen: site.signupsOpen,
     github: githubConfig(request) !== null,
     google: googleConfig(request) !== null,
+    googleDrive: gdriveConfig(request) !== null,
     // whether this server can publish to GitHub (needs the OAuth app and a key for the tokens)
     githubPublish: await (await import("../github/routes")).publishingAvailable(request),
     images: await (await import("../assets/routes")).imagesAvailable(request),
@@ -467,6 +468,13 @@ const googleConfig = (request: Request) => {
   const clientId = getEnv(request, "GOOGLE_CLIENT_ID");
   const clientSecret = getEnv(request, "GOOGLE_CLIENT_SECRET");
   return clientId && clientSecret ? { clientId, clientSecret } : null;
+};
+
+const gdriveConfig = (request: Request) => {
+  const clientId = getEnv(request, "GDRIVE_CLIENT_ID");
+  const clientSecret = getEnv(request, "GDRIVE_CLIENT_SECRET");
+  const tokenKey = getEnv(request, "GDRIVE_TOKEN_KEY");
+  return clientId && clientSecret && tokenKey ? { clientId, clientSecret, tokenKey } : null;
 };
 
 const googleRedirectUri = (request: Request) =>

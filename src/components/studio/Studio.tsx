@@ -23,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CollabDialog } from "@/components/studio/CollabDialog";
 import { LiveComments } from "@/components/studio/LiveComments";
 import { LocalImagesDialog } from "@/components/studio/LocalImagesDialog";
+import { DriveImportConfirmDialog } from "@/components/studio/DriveImportConfirmDialog";
 import { type Composing, ThreadDialog } from "@/components/studio/ThreadDialog";
 import { CollabStatus } from "@/components/studio/CollabStatus";
 import type { SharedRow } from "@/components/studio/Library";
@@ -43,6 +44,10 @@ import {
   useCloud,
   useSync,
 } from "@/lib/sync/hooks";
+import { useGDrive } from "@/lib/gdrive/hooks";
+import { gdriveApi } from "@/lib/gdrive/api";
+import { downloadFile } from "@/lib/gdrive/driveBrowser";
+import { DriveError } from "@/lib/gdrive/protocol";
 import { type CloudRevision, fetchCloudRevision, listCloudRevisions } from "@/lib/sync/revisions";
 import { cloudOwners, isVisibleDoc } from "@/lib/sync/meta";
 import { ClientOnly, Link, useNavigate } from "@tanstack/react-router";
@@ -57,6 +62,7 @@ import {
   Send,
   Github,
   FileUp,
+  ExternalLink as Drive,
   MonitorDown,
   Download,
   Copy,
@@ -145,7 +151,7 @@ import {
   joinFrontMatter,
 } from "@/lib/markdown/markdown";
 import { parseProfile } from "@/lib/markdown/profiles";
-import type { Command, Context, Edit, Snapshot } from "@/lib/editor/editing";
+import type { Context, Edit, Snapshot } from "@/lib/editor/editing";
 import { findLinkAt, insertImage, insertLink, type FoundLink } from "@/lib/editor/editing-insert";
 import { hydrateDiagrams, renderDiagramFor, withCachedDiagrams } from "@/lib/markdown/diagrams";
 import { useEasedValue } from "@/lib/ui/useEasedValue";
@@ -181,6 +187,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { TOnPicked } from "@/lib/gdrive/picker";
 
 const NO_IMAGES: Record<string, string> = {};
 const noop = () => undefined;
@@ -372,7 +379,14 @@ export function Studio({ docId }: { docId: string }) {
   // A draft kept in the cloud belongs to its account: it is hidden while anyone else, or nobody,
   // is signed in. Until the server has answered, nothing that belongs to an account is shown.
   const accountState = useAccount();
-  const { user: account, loaded: accountLoaded, images: hostingOn, githubPublish } = accountState;
+  const {
+    user: account,
+    loaded: accountLoaded,
+    images: hostingOn,
+    githubPublish,
+    googleDrive,
+  } = accountState;
+  const gdrive = useGDrive();
   // The cloud is open to accounts whose email is confirmed (or when this server sends no mail).
   const cloudOn = cloudReady(accountState);
   const visibleTo = useRef<string | undefined>(undefined);
@@ -1289,6 +1303,11 @@ export function Studio({ docId }: { docId: string }) {
     refreshList();
   };
   const [toDelete, setToDelete] = useState<MdDocument | null>(null);
+  const [importConfirm, setImportConfirm] = useState<{
+    fileName: string;
+    existingDocumentId: string;
+    resolve: (value: boolean) => void;
+  } | null>(null);
   // what is shared or published is the cloud's copy, so it is brought up to date first
   const bringCloudUpToDate = async () => {
     await flush();
@@ -1317,6 +1336,252 @@ export function Studio({ docId }: { docId: string }) {
       setPublishTarget(d);
     });
   }, [accountLoaded]);
+  // Open a draft that was just imported from Google Drive.
+  useEffect(() => {
+    const onImported = (event: CustomEvent<{ docId: string }>) => {
+      go.current({ to: "/editor/$docId", params: { docId: event.detail.docId }, replace: true });
+    };
+    window.addEventListener("mdstudio:drive-imported", onImported as EventListener);
+    return () => window.removeEventListener("mdstudio:drive-imported", onImported as EventListener);
+  }, []);
+
+  const MAX_IMPORT_BYTES = 2_097_152; // 2 MB
+
+  /** Process picked Drive files: download each one and create local drafts.
+   *
+   * Called from inside the Google Picker callback (via openGoogleDrivePicker),
+   * after the user picks files and clicks Select.
+   *
+   * If a file download fails with 403 (expired/revoked picker token), the stale
+   * token is cleared, a fresh token is requested from Google, and the download
+   * is retried once.
+   */
+  const handleImportFromDrive = useCallback(
+    async ({ files, token, isCancelled }: Partial<TOnPicked>) => {
+      if (isCancelled) {
+        toast.info("Google drive file import cancelled");
+        return;
+      }
+
+      if (!files?.length || !token) {
+        return;
+      }
+
+      const importable = files.filter((f) => /\.md|\.markdown|\.txt$/i.test(f.name)) || [];
+
+      if (importable.length === 0) {
+        const names = files.map((f) => f.name).join(", ");
+        toast.error(`No Markdown files selected: ${names}`);
+        return;
+      }
+
+      let currentToken = token;
+      let retried = false;
+
+      let lastDocId: string | undefined;
+      const ok: { id: string; title: string }[] = [];
+      const failed: Array<{ name: string; error: string }> = [];
+
+      for (const file of importable) {
+        toast.info(`Importing ${file.name}...`, { id: file.id });
+
+        let text: string | null = null;
+
+        try {
+          text = await downloadFile(file.id, currentToken);
+        } catch (err) {
+          if (err instanceof DriveError && err.code === "drive_not_connected" && !retried) {
+            // Token expired or revoked — clear it, force a fresh one from the server,
+            // retry once.
+            gdrive.clearPickerAccessToken();
+            const newToken = await gdrive.getPickerAccessToken();
+            if (!newToken) {
+              toast.error("Drive access token expired. Please reconnect Drive and try again.", {
+                id: file.id,
+              });
+              failed.push({ name: file.name, error: "token_expired" });
+              continue;
+            }
+            currentToken = newToken;
+            retried = true;
+            try {
+              text = await downloadFile(file.id, currentToken);
+            } catch (retryErr) {
+              console.error("[DriveImport] downloadFile retry error: ", {
+                id: file.id,
+                error: retryErr,
+              });
+              failed.push({ name: file.name, error: "download_failed" });
+              continue;
+            }
+          } else {
+            console.error("[DriveImport] downloadFile error: ", { id: file.id, error: err });
+            failed.push({ name: file.name, error: "download_failed" });
+            continue;
+          }
+        }
+
+        if (text === null) {
+          failed.push({ name: file.name, error: "download_failed" });
+          continue;
+        }
+
+        const encoder = new TextEncoder();
+        if (encoder.encode(text).length > MAX_IMPORT_BYTES) {
+          failed.push({ name: file.name, error: "too_large" });
+          continue;
+        }
+
+        // Check if this Drive file was already imported for this user.
+        const now = Date.now();
+        const existing = await gdriveApi.checkDestination(file.id).catch(() => ({
+          conflict: false,
+        }));
+
+        if (existing.conflict && "existingDocumentId" in existing && existing.existingDocumentId) {
+          // Prompt the user to overwrite or skip.
+          const overwrite = await new Promise<boolean>((resolve) => {
+            setImportConfirm({
+              fileName: file.name,
+              existingDocumentId: existing.existingDocumentId,
+              resolve,
+            });
+          });
+
+          if (!overwrite) {
+            // User chose to skip — nothing written to DB for this file.
+            toast.info(`Import skipped for ${file.name}`, { id: file.id });
+            continue;
+          }
+
+          // Overwrite: replace the existing document's content in place.
+          const existingDoc = await documentStore.get(existing.existingDocumentId);
+          if (existingDoc) {
+            await documentStore.save({
+              ...existingDoc,
+              content: text,
+              updatedAt: now,
+            });
+            ok.push({ id: existing.existingDocumentId, title: existingDoc.title });
+            lastDocId = existing.existingDocumentId;
+
+            // If the user is currently viewing this draft, refresh the editor content.
+            // Otherwise navigate to it so the overwrite is visible.
+            if (existing.existingDocumentId === docId) {
+              const refreshed = await documentStore.get(existing.existingDocumentId);
+              if (refreshed) {
+                setDoc(refreshed);
+                setContent(refreshed.content);
+              }
+            } else {
+              go.current({
+                to: "/editor/$docId",
+                params: { docId: existing.existingDocumentId },
+                replace: true,
+              });
+            }
+
+            // Refresh the destination row to point to this Drive file.
+            await gdriveApi
+              .recordDestination({
+                documentId: existing.existingDocumentId,
+                driveFileId: file.id,
+                fileName: file.name,
+                ...(file.parentId ? { folderId: file.parentId } : {}),
+                ...(file.webViewLink ? { webViewLink: file.webViewLink } : {}),
+              })
+              .catch(() => {
+                // Best effort: overwrite already succeeded locally.
+              });
+          } else {
+            failed.push({ name: file.name, error: "save_failed" });
+          }
+          continue;
+        }
+
+        const id = crypto.randomUUID().slice(0, 8);
+        const title = file.name.replace(/\.(md|markdown|txt)$/i, "") || "Untitled";
+
+        try {
+          await documentStore.create({
+            id,
+            content: text,
+            title,
+            name: title,
+            images: {},
+            createdAt: now,
+            updatedAt: now,
+          });
+          ok.push({ id, title });
+          lastDocId = id;
+          // Link the local draft to its source Drive file so deleting the draft
+          // cleans up its destination row instead of returning 404.
+          await gdriveApi
+            .recordDestination({
+              documentId: id,
+              driveFileId: file.id,
+              fileName: file.name,
+              ...(file.parentId ? { folderId: file.parentId } : {}),
+              ...(file.webViewLink ? { webViewLink: file.webViewLink } : {}),
+            })
+            .catch(() => {
+              // Best effort: import already succeeded locally.
+            });
+        } catch (err) {
+          console.error("[DriveImport] documentStore.create error: ", {
+            name: file.name,
+            error: err,
+          });
+          failed.push({ name: file.name, error: "save_failed" });
+        }
+      }
+
+      if (failed.length) {
+        toast.error(
+          `${failed.length} of ${importable.length} file(s) didn't import: ${failed
+            .map((f) => f.error)
+            .join(", ")}`,
+        );
+      }
+
+      if (ok.length) {
+        toast.success(
+          ok.length === 1 ? `Imported "${ok[0]!.title}"` : `Imported ${ok.length} drafts`,
+        );
+
+        if (lastDocId) {
+          void window.dispatchEvent(
+            new CustomEvent("mdstudio:drive-imported", { detail: { docId: lastDocId } }),
+          );
+        }
+      } else if (failed.length) {
+        toast.error("Import failed. Check the errors above.");
+      }
+    },
+    [gdrive, docId, setContent],
+  );
+
+  /** Open the Google Picker. The handleImportFromDrive callback is passed to
+   * gdrive.pick() and is triggered inside the picker callback when the user
+   * picks files and clicks Select — before the picker resolves.
+   */
+  const openGoogleDrivePicker = useCallback(async () => {
+    const IMPORT_MIME_TYPES = ["text/markdown", "text/plain", "application/markdown"];
+
+    try {
+      await gdrive.pick(
+        {
+          multiselect: true,
+          mimeTypes: IMPORT_MIME_TYPES,
+        },
+        handleImportFromDrive,
+      );
+    } catch (err) {
+      console.error("[DriveImport] openGoogleDrivePicker error: ", err);
+      toast.error("Couldn't open Google Drive picker.");
+    }
+  }, [gdrive, handleImportFromDrive]);
+
   const shares = useShares();
   const sharedIds = useMemo(() => new Set(shares.byDraft.keys()), [shares.byDraft]);
   const privateIds = useMemo(
@@ -1327,6 +1592,10 @@ export function Studio({ docId }: { docId: string }) {
     setToDelete(null);
     // an edit still waiting for its autosave must not write the draft back after it is deleted
     if (d.id === docId) pending.current = null;
+    // clean up the Drive destination, whether this is a local-only draft or one also synced to the cloud
+    await gdriveApi.removeDestination(d.id).catch(() => {
+      // best effort: the destination may already be gone or Drive may not be connected
+    });
     await documentStore.remove(d.id);
     historyStore.clear(d.id).catch(console.error);
     const rest = docs.filter((x) => x.id !== d.id);
@@ -1403,7 +1672,6 @@ export function Studio({ docId }: { docId: string }) {
       </div>
     );
 
-  const run = (command: Command) => () => editor.current?.run(command);
   /** Applies a pure insertion command to the current selection. */
   const insert = (fn: (snap: Snapshot) => Edit | null) => () => {
     const e = editor.current;
@@ -1774,6 +2042,21 @@ export function Studio({ docId }: { docId: string }) {
                     </span>
                   </div>
                 </DropdownMenuItem>
+                {googleDrive && gdrive.connected && (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void openGoogleDrivePicker();
+                    }}
+                  >
+                    <Drive className="size-4" />
+                    <div className="flex flex-col">
+                      <span>From Google Drive</span>
+                      <span className="text-xs text-muted-foreground">
+                        Import Markdown files from Drive
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
             <DropdownMenu>
@@ -2372,6 +2655,21 @@ export function Studio({ docId }: { docId: string }) {
           </SheetContent>
         </Sheet>
       </div>
+      {importConfirm && (
+        <DriveImportConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setImportConfirm(null);
+          }}
+          fileName={importConfirm.fileName}
+          onConfirm={() => {
+            importConfirm.resolve(true);
+          }}
+          onCancel={() => {
+            importConfirm.resolve(false);
+          }}
+        />
+      )}
     </TooltipProvider>
   );
 }
