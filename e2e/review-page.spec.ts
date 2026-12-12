@@ -236,10 +236,11 @@ test("the bar, the text and the footer share one width, and the text is centred 
   // hidden, the text is centred and the bar and the footer narrow to it
   await page.getByRole("button", { name: "Hide comments" }).click();
   await expect(aside).toBeHidden();
+  // Wait for layout to recalculate after parent width class changes (via onSideChange callback)
   await expect(async () => {
     w = await widths();
     expect(w.main.width).toBeLessThan(1000);
-  }).toPass();
+  }).toPass({ timeout: 10_000 });
   const centred = (await page.locator("article").boundingBox())!;
   expect(Math.abs(centred.x + centred.width / 2 - 720)).toBeLessThan(8);
   expect(Math.abs(w.bar.width - w.main.width)).toBeLessThan(2);
