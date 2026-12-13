@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
-import { Loader2 } from "lucide-react";
+import { Spinner } from "./spinner";
 import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
@@ -47,14 +47,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const Comp = asChild ? Slot : "button";
     const busy = !!(pending || loading);
     // a link wrapper (asChild) takes one child, so it gets the busy mark but no spinner
-    const spinner =
-      loading && !asChild ? (
-        <Loader2
-          data-spinner
-          aria-hidden="true"
-          className="animate-spin motion-reduce:animate-none"
-        />
-      ) : null;
+    const spinner = loading && !asChild ? <Spinner /> : null;
     return (
       <Comp
         className={cn(buttonVariants({ variant, size, className }))}
