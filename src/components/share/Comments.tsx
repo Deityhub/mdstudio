@@ -356,7 +356,8 @@ export function ShareComments({
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [];
     if (changed) out.push({ key: "changed", kind: "notice", line: 0, message: changed });
-    out.push({ key: "notice", kind: "notice", line: 0 });
+    // only while this reader cannot comment yet: the column keeps no room for a reader who can
+    if (!ready) out.push({ key: "notice", kind: "notice", line: 0 });
     for (const [line, threads] of [...byLine].sort((a, b) => a[0] - b[0]))
       for (const thread of threads)
         out.push({ key: thread.comment.id, kind: "thread", line, thread, loose: false });
@@ -364,7 +365,7 @@ export function ShareComments({
     for (const thread of loose)
       out.push({ key: thread.comment.id, kind: "thread", line: Infinity, thread, loose: true });
     return out;
-  }, [byLine, loose, draft, changed]);
+  }, [byLine, loose, draft, ready, changed]);
   // the column only counts as there while something is in it: the page makes room for it then
   const side = enabled && wide && open && items.length > 0;
   useEffect(() => onSideChange?.(side), [side, onSideChange]);
