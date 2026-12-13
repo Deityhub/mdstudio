@@ -10,7 +10,6 @@ import type { Db } from "../db";
 import { findOwnShare, viewShare } from "./service";
 
 const MAX_LINE = 1_000_000;
-const SNIPPET = 120;
 
 type Joined = { c: typeof shareComments.$inferSelect; name: string | null };
 
@@ -77,7 +76,7 @@ export async function addComment(
     parentId: input.parentId ?? null,
     version: seen.share.publishedAt,
     line: input.line,
-    snippet: (input.snippet ?? "").trim().slice(0, SNIPPET),
+    snippet: (input.snippet ?? "").trim(),
     body,
     createdAt: now,
     resolvedAt: null,
