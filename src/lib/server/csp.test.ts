@@ -20,7 +20,9 @@ describe("csp", () => {
   it("ties the nonce to script-src and never allows unsafe-inline scripts", () => {
     const csp = buildCsp("abc123");
     const scriptSrc = csp.split("; ").find((d) => d.startsWith("script-src"))!;
-    expect(scriptSrc).toBe("script-src 'self' 'nonce-abc123' https://challenges.cloudflare.com");
+    expect(scriptSrc).toBe(
+      "script-src 'self' 'nonce-abc123' https://apis.google.com https://accounts.google.com https://challenges.cloudflare.com",
+    );
     expect(scriptSrc).not.toContain("unsafe-inline");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
@@ -54,9 +56,14 @@ describe("csp", () => {
 describe("turnstile", () => {
   it("lets Cloudflare's challenge script and frame load, and nothing else new", () => {
     const csp = buildCsp("n");
-    expect(csp).toContain("script-src 'self' 'nonce-n' https://challenges.cloudflare.com");
-    expect(csp).toContain("frame-src https://challenges.cloudflare.com");
-    expect(csp).not.toContain("'unsafe-eval'");
+    const scriptSrc = csp.split("; ").find((d) => d.startsWith("script-src"))!;
+    expect(scriptSrc).toContain("'nonce-n'");
+    expect(scriptSrc).toContain("https://challenges.cloudflare.com");
+    expect(scriptSrc).not.toContain("'unsafe-eval'");
+    const frameSrc = csp.split("; ").find((d) => d.startsWith("frame-src"))!;
+    expect(frameSrc).toContain("https://challenges.cloudflare.com");
+    expect(frameSrc).toContain("https://accounts.google.com");
+    expect(frameSrc).toContain("https://docs.google.com");
   });
 });
 

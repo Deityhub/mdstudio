@@ -111,7 +111,9 @@ test("discarding leaves the draft alone, and the connection is remembered for ne
   await expect(page.getByText("Ollama (this computer)").first()).toBeVisible();
 });
 
-test("a saved integration with a key asks for the key again after a reload", async ({ page }) => {
+test("a saved integration with a key is remembered after a reload, and asks again if sessionStorage is cleared", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await startDraft(page);
   await page.getByRole("button", { name: "AI writer" }).click();
@@ -124,6 +126,14 @@ test("a saved integration with a key asks for the key again after a reload", asy
   await page.keyboard.press("Escape");
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("a-test-key");
 
+  // key survives a reload (kept in sessionStorage)
+  await page.reload();
+  await page.getByRole("button", { name: "AI writer" }).click();
+  await expect(page.getByText("needs its API key again")).toBeHidden();
+  await page.getByRole("button", { name: "Close" }).click();
+
+  // clearing sessionStorage makes the writer ask for the key again
+  await page.evaluate(() => sessionStorage.clear());
   await page.reload();
   await page.getByRole("button", { name: "AI writer" }).click();
   await expect(page.getByText("needs its API key again")).toBeVisible();
@@ -189,7 +199,7 @@ test("a flagged check can be fixed with AI, reviewed and applied", async ({ page
   await selectAll(page);
   await page.keyboard.insertText("Hello <b>world</b>");
   await page.getByRole("button", { name: "Checks", exact: true }).click();
-  await page.getByRole("button", { name: "Fix with AI" }).first().click();
+  await page.getByRole("button", { name: "Fix with AI", exact: true }).first().click();
   await page.getByRole("button", { name: "Set up an integration" }).click();
   await addOllama(page);
   expect(seen).toHaveLength(0);
@@ -199,6 +209,38 @@ test("a flagged check can be fixed with AI, reviewed and applied", async ({ page
   await page.getByRole("button", { name: "Accept" }).click();
   await expect(page.locator(".cm-content")).toContainText("Hello **world**");
   await expect(page.locator(".cm-content")).not.toContainText("<b>");
+});
+
+test("every flagged check is fixed in one pass, and one undo brings them all back", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const seen = await fakeOllama(page, "Clean text.");
+  await startDraft(page);
+  await selectAll(page);
+  await page.keyboard.insertText("First <b>one</b>\n\nSecond <b>two</b>");
+  await page.getByRole("button", { name: "Checks", exact: true }).click();
+  await page.getByRole("button", { name: "Fix all with AI" }).click();
+  await page.getByRole("button", { name: "Set up an integration" }).click();
+  await addOllama(page);
+  // one request per block, both problems in it
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Fix all with AI" });
+  await expect(dialog.getByText("2 of 2 blocks changed")).toBeVisible();
+  expect(dialog.getByLabel("Line differences")).toHaveCount(2);
+  expect(seen).toHaveLength(2);
+  // a block can be left out of the batch, and put back, before accepting
+  await dialog.getByRole("switch", { name: /Line 3/ }).click();
+  await dialog.getByRole("switch", { name: /Line 3/ }).click();
+  await dialog.getByRole("button", { name: "Accept" }).click();
+  const lines = page.locator(".cm-content .cm-line");
+  await expect(lines).toHaveCount(3);
+  await expect(lines.nth(0)).toHaveText("Clean text.");
+  await expect(lines.nth(2)).toHaveText("Clean text.");
+  // one undo step brings both blocks back
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(lines.nth(0)).toHaveText("First <b>one</b>");
+  await expect(lines.nth(2)).toHaveText("Second <b>two</b>");
 });
 
 test("a missing alt text offers to suggest one", async ({ page }) => {

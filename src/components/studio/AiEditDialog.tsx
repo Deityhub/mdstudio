@@ -12,11 +12,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AI_ACTIONS, actionInstruction, cleanEdit, type AiActionId } from "@/lib/ai/actions";
+import { introducedIssues, retryNote } from "@/lib/ai/fix";
 import { ai, useAi } from "@/lib/ai/integrations";
 import { generateWithProvider } from "@/lib/ai/provider";
 import { diffLines, diffStats } from "@/lib/editor/diff";
+import type { CheckConfig } from "@/lib/checker/config";
+import type { Profile } from "@/lib/markdown/profiles";
 import { AiPicker } from "./AiPicker";
 import { DiffTable } from "./DiffTable";
+import { Spinner } from "../ui/spinner";
 
 /**
  * What to change: an action on a selection (the writer may need to add a language or an instruction),
@@ -30,10 +34,15 @@ export type AiEdit = { text: string; action?: AiActionId; instruction?: string; 
  */
 export function AiEditDialog({
   edit,
+  profile,
+  checkConfig,
   onClose,
   onAccept,
 }: {
   edit: AiEdit | null;
+  /** The target platform, and the writer's rules, so a fix that adds a problem is named. */
+  profile: Profile;
+  checkConfig: CheckConfig;
   onClose: () => void;
   onAccept: (text: string) => void;
 }) {
@@ -49,6 +58,7 @@ export function AiEditDialog({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
+  const [acceptedAnyway, setAcceptedAnyway] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
   const run = async () => {
@@ -61,13 +71,30 @@ export function AiEditDialog({
     setStarted(true);
     setError("");
     setResult("");
+    // one answer, and — when it brings problems of its own — one second pass that names them
+    let asking = instruction;
+    let passes = 0;
     try {
-      await generateWithProvider(
-        connection,
-        { mode: "edit", instruction, text: edit.text },
-        controller.signal,
-        (e) => e.type === "text" && setResult((r) => r + e.text),
-      );
+      let answer = "";
+      while (true) {
+        answer = "";
+        setResult("");
+        await generateWithProvider(
+          connection,
+          { mode: "edit", instruction: asking, text: edit.text },
+          controller.signal,
+          (e) => {
+            if (e.type !== "text") return;
+            answer += e.text;
+            setResult(answer);
+          },
+        );
+        passes++;
+        const fixed = cleanEdit(answer, edit.text);
+        const brought = isFix ? introducedIssues(edit.text, fixed, profile, checkConfig) : [];
+        if (!brought.length || passes > 1) break;
+        asking = `${instruction}${retryNote(brought)}`;
+      }
     } catch (e) {
       if (!controller.signal.aborted)
         setError(e instanceof Error ? e.message : "AI generation failed.");
@@ -85,19 +112,34 @@ export function AiEditDialog({
     setResult("");
     setError("");
     setStarted(false);
+    setAcceptedAnyway(false);
     return () => abort.current?.abort();
   }, [key]);
 
+  // a fix (an instruction the Checks panel asked for, not an open-ended writing request)
+  const isFix = !!edit?.instruction && !edit?.action;
   const cleaned = result && edit ? cleanEdit(result, edit.text) : "";
   const rows = useMemo(
     () => (cleaned && edit ? diffLines(edit.text, cleaned) : []),
     [cleaned, edit],
   );
   const stats = diffStats(rows);
+  // a fix (not an open-ended writing request) that would add problems to the draft
+  const added = useMemo(
+    () =>
+      isFix && cleaned && cleaned !== edit.text
+        ? introducedIssues(edit.text, cleaned, profile, checkConfig)
+        : [],
+    [isFix, cleaned, edit, profile, checkConfig],
+  );
+  const accept = () => {
+    onAccept(cleaned);
+    setAcceptedAnyway(false);
+  };
 
   return (
     <Dialog open={edit !== null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex max-h-[90dvh] max-w-4xl flex-col [&_input]:text-base [&_input]:sm:text-sm">
+      <DialogContent className="flex max-h-[calc(100dvh-1rem)] max-w-2xl flex-col [&_input]:text-base [&_input]:sm:text-sm">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="size-5 text-primary" /> {edit?.label ?? action?.label}
@@ -127,12 +169,18 @@ export function AiEditDialog({
         )}
         {busy && (
           <p role="status" className="text-sm text-muted-foreground">
-            {result ? "Writing…" : "Thinking…"}
+            <Spinner className="text-muted-foreground" text={result ? "Writing…" : "Fixing…"} />
           </p>
         )}
         {error && (
           <p role="alert" className="wrap-break-word text-sm text-destructive">
             {error}
+          </p>
+        )}
+        {added.length > 0 && (
+          <p role="alert" className="wrap-break-word text-sm text-destructive">
+            This rewrite adds {added.length} problem{added.length === 1 ? "" : "s"}:{" "}
+            {added.map((i) => i.message).join("; ")}
           </p>
         )}
         {cleaned && (
@@ -168,8 +216,15 @@ export function AiEditDialog({
                 {started ? "Try again" : "Run"}
               </Button>
             )}
-            <Button pending={busy} disabled={!cleaned} onClick={() => onAccept(cleaned)}>
-              <Check className="size-4" /> Accept
+            <Button
+              pending={busy}
+              disabled={!cleaned}
+              onClick={() =>
+                added.length > 0 && !acceptedAnyway ? setAcceptedAnyway(true) : accept()
+              }
+            >
+              <Check className="size-4" />
+              {added.length > 0 ? (acceptedAnyway ? "Add them" : "Accept") : "Accept"}
             </Button>
           </div>
         </DialogFooter>

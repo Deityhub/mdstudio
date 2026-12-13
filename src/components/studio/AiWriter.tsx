@@ -50,7 +50,6 @@ export function AiWriter({
   const [reasoning, setReasoning] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [stopped, setStopped] = useState(false);
   const [creating, setCreating] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const upload = useRef<HTMLInputElement>(null);
@@ -66,7 +65,6 @@ export function AiWriter({
     setOutput("");
     setMetadata(null);
     setReasoning("");
-    setStopped(false);
     try {
       await generateWithProvider(
         connection,
@@ -79,8 +77,8 @@ export function AiWriter({
         },
       );
     } catch (e) {
-      if (controller.signal.aborted) setStopped(true);
-      else setError(e instanceof Error ? e.message : "AI generation failed.");
+      if (!controller.signal.aborted)
+        setError(e instanceof Error ? e.message : "AI generation failed.");
     } finally {
       abort.current = null;
       setBusy(false);
@@ -96,7 +94,6 @@ export function AiWriter({
     setOutput("");
     setReasoning("");
     setError("");
-    setStopped(false);
   };
   const hasInput = mode === "metadata" ? !!draft.trim() : !!topic.trim();
   const hasResult = mode === "metadata" ? !!metadata : !!output;

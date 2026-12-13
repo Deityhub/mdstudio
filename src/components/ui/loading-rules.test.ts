@@ -29,9 +29,10 @@ function buttons(source: string) {
 }
 
 describe("buttons that wait for something", () => {
-  it("show it with the Button's own loading state, not a spinner of their own", () => {
+  it("show it with the Button's or the Spinner component, not a spinner of their own", () => {
     const own = Object.entries(sources)
-      .filter(([file]) => !file.endsWith("/ui/button.tsx") && !file.endsWith(".test.tsx"))
+      .filter(([file]) => !file.endsWith("/ui/button.tsx") && !file.endsWith("/ui/spinner.tsx"))
+      .filter(([file]) => !file.endsWith(".test.tsx"))
       .filter(([, source]) => source.includes("animate-spin"))
       .map(([file]) => file);
     expect(own).toEqual([]);

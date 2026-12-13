@@ -4,7 +4,7 @@ title: "Privacy Policy"
 description: "What mdstudio stores and shares: nothing without an account, and only what each feature needs with one, including editing together. No ads, no analytics."
 order: 1
 published: 2026-11-11T16:55:00Z
-updated: 2026-12-07T13:38:00Z
+updated: 2026-12-11T00:00:00Z
 ---
 
 This policy covers the hosted mdstudio at {{site}}, run by the mdstudio maintainers ("we", "us"). If you self-host mdstudio, whoever runs your copy is responsible for your data, and this policy does not apply to it.
@@ -24,7 +24,7 @@ We never receive these. Clearing your browser's site data deletes them.
 
 ## AI helpers
 
-The AI helpers are optional and use your own API key. Your key is kept in memory for the session only, and it is never saved or sent to mdstudio. When you run a helper, the selected text or draft goes directly from your browser to the provider you chose (OpenAI, Anthropic, Google, Ollama or another compatible endpoint). It does not pass through our servers. What the provider does with it is governed by your agreement with them.
+The AI helpers are optional and use your own API key. Your key is kept in your browser's session storage (`sessionStorage`) for the current tab only, and is never saved to `localStorage` or our database. When you run a helper, the selected text or draft goes directly from your browser to the provider you chose (OpenAI, Anthropic, Google, Ollama or another compatible endpoint). If a cloud provider blocks direct browser requests (CORS), mdstudio falls back to a stateless server proxy that forwards the request in transit without logging or storing your key or text; local models like Ollama never use the proxy. What the provider does with your data is governed by your agreement with them.
 
 If you are signed in, the name, provider, address and model of your AI setups are saved to your account so they follow you between devices. The API keys are not.
 
@@ -60,6 +60,16 @@ If you sign in with Google or GitHub and an account with the same verified email
 Signing in with GitHub gives us your GitHub ID, name, profile picture and your verified email address. No access to your repositories is requested.
 
 Publishing to GitHub is a separate step that you start yourself. It asks GitHub for permission to write to your public repositories and gists (or to private repositories, if you choose that), and we store the resulting access token encrypted. It is used only when you publish. When you publish, your draft and its images are sent to GitHub, and they are then governed by GitHub's terms. You can disconnect at any time, which revokes the token at GitHub and deletes it from our database.
+
+## Connect Google Drive
+
+Connecting Google Drive is a separate, explicit step you start in Settings > Connections. It is not part of signing in with Google. We ask for the `drive.file` scope, which lets mdstudio read and write only files it creates on your Drive, plus files or folders you explicitly pick using Google's file picker. We do not get access to your entire Drive, and we cannot list or browse folders you have not picked.
+
+mdstudio also keeps a separate server-sealed token (AES-GCM, bound to your account id) for files mdstudio creates on your Drive, so "Save again" can overwrite them without re-picking. This server token never reaches your browser.
+
+Drive files you import or save live in your own Google Drive storage, not in mdstudio's databases. You can disconnect Drive at any time in Settings, which revokes mdstudio's access. Disconnecting does not delete drafts you imported or files you saved to Drive.
+
+mdstudio's use and transfer to any other app of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We do not use this information for advertising, we do not sell it, and we do not let people read it except as needed to run your account, to provide support you ask for, to keep the service secure, or to follow the law.
 
 ## Share links and comments
 
@@ -102,7 +112,7 @@ We do not use analytics, advertising or tracking cookies.
 
 ## Who receives data
 
-We do not sell personal data. Data goes only to the services needed to run mdstudio, each only for its job: Cloudflare (hosting, security), the email provider (email), Google and GitHub (sign-in, and Google Drive or GitHub for importing, saving or publishing when you ask), and the AI provider you choose (only when you run an AI helper, directly from your browser). We may also disclose data when the law requires it.
+We do not sell personal data. Data goes only to the services needed to run mdstudio, each only for its job: Cloudflare (hosting, security), the email provider (email), Google and GitHub (sign-in; Google Drive when you connect it — files are accessed directly from your browser via Google's file picker, and mdstudio's server-sealed token only touches files mdstudio creates), and the AI provider you choose (only when you run an AI helper, directly from your browser). We may also disclose data when the law requires it.
 
 ## How long we keep data
 

@@ -23,6 +23,8 @@ export type Account = {
   githubPublish: boolean;
   /** True when this server can host images (R2 or a disk volume). */
   images: boolean;
+  /** True when this server has Google Drive connect configured. */
+  googleDrive: boolean;
   /** True when this server confirms addresses by email, so the cloud needs a confirmed one. */
   email: boolean;
   /** Public key of the sign-up CAPTCHA, when the server has one. */
@@ -95,6 +97,7 @@ export async function fetchAccount(): Promise<Account> {
         google?: boolean;
         githubPublish?: boolean;
         images?: boolean;
+        googleDrive?: boolean;
         email?: boolean;
         turnstile?: string | null;
         notice?: string | null;
@@ -108,6 +111,7 @@ export async function fetchAccount(): Promise<Account> {
       google: body.providers?.google === true,
       githubPublish: body.providers?.githubPublish === true,
       images: body.providers?.images === true,
+      googleDrive: body.providers?.googleDrive === true,
       email: body.providers?.email === true,
       turnstile: body.providers?.turnstile ?? null,
       notice: body.providers?.notice ?? null,
@@ -121,6 +125,7 @@ export async function fetchAccount(): Promise<Account> {
       google: false,
       githubPublish: false,
       images: false,
+      googleDrive: false,
       email: false,
       turnstile: null,
       notice: null,

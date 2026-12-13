@@ -13,7 +13,7 @@ import {
 } from "@/lib/collab/protocol";
 import { createRoom, type Room } from "./room";
 import { type CollabStore, memoryStore } from "./store";
-import { Network, awarenessFrame, frame, readAwareness, step1Frame, updateFrame } from "./testing";
+import { Network, awarenessFrame, readAwareness, step1Frame, updateFrame } from "./testing";
 
 let now: number;
 let store: ReturnType<typeof memoryStore>;

@@ -99,6 +99,47 @@ export function buildProviderRequest(connection: AiConnection, request: WritingR
   };
 }
 
+/**
+ * Calls an AI provider directly from the browser first. If a non-local HTTPS request fails with
+ * a network/CORS error, falls back to `/api/ai/proxy`. Local endpoints (Ollama, localhost) never
+ * use the proxy.
+ */
+export async function fetchAi(
+  url: string,
+  init: { method?: "GET" | "POST"; headers: Record<string, string>; body?: string },
+  signal: AbortSignal,
+): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...init,
+      signal,
+      credentials: "omit",
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (url.startsWith("https://")) {
+      try {
+        return await fetch("/api/ai/proxy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            method: init.method ?? "POST",
+            headers: init.headers,
+            ...(init.body !== undefined ? { body: init.body } : {}),
+          }),
+          signal,
+        });
+      } catch (proxyError) {
+        if (signal.aborted) throw proxyError;
+      }
+    }
+    throw new Error(
+      "Could not reach this provider. Check the API URL, network, and whether it allows browser requests (CORS).",
+    );
+  }
+}
+
 export async function generateWithProvider(
   connection: AiConnection,
   request: WritingRequest,
@@ -106,22 +147,15 @@ export async function generateWithProvider(
   onEvent: (event: WritingEvent) => void,
 ) {
   const config = buildProviderRequest(connection, request);
-  let response: Response;
-  try {
-    response = await fetch(config.url, {
+  const response = await fetchAi(
+    config.url,
+    {
       method: "POST",
       headers: config.headers,
       body: JSON.stringify(config.body),
-      signal,
-      credentials: "omit",
-      redirect: "error",
-    });
-  } catch (error) {
-    if (signal.aborted) throw error;
-    throw new Error(
-      "Could not reach this provider. Check the API URL, network, and whether it allows browser requests (CORS). No proxy is used.",
-    );
-  }
+    },
+    signal,
+  );
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(

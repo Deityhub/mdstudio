@@ -6,7 +6,7 @@ import { SiteFooter } from "@/components/site/SiteFooter";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import { GUIDES } from "@/lib/site/guides";
 import { PROFILES } from "@/lib/markdown/profiles";
-import { faqJsonLd, jsonLdScript, pageHead, SITE } from "@/lib/site/seo";
+import { faqJsonLd, jsonLdScript, pageHead } from "@/lib/site/seo";
 import { AUDIENCES, BRAND, FAQ } from "@/lib/site/seo-content";
 
 // The checker pulls in the whole Markdown engine, so it loads after the page is interactive.

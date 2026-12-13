@@ -1,5 +1,6 @@
 import {
   checkEndpoint,
+  fetchAi,
   generateWithProvider,
   type AiConnection,
   type ProviderId,
@@ -50,15 +51,7 @@ export async function listModels(connection: Listed, signal: AbortSignal): Promi
       : provider === "anthropic"
         ? `${base}/models?limit=100`
         : `${base}/models`;
-  let response: Response;
-  try {
-    response = await fetch(url, { headers, signal, credentials: "omit", redirect: "error" });
-  } catch (error) {
-    if (signal.aborted) throw error;
-    throw new Error(
-      "Could not reach this provider. Check the API URL, network, and whether it allows browser requests (CORS).",
-    );
-  }
+  const response = await fetchAi(url, { method: "GET", headers }, signal);
   const body = await response.json().catch(() => ({}));
   if (!response.ok)
     throw new Error(

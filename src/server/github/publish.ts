@@ -20,7 +20,6 @@ import {
   validPath,
   validRepo,
 } from "@/lib/github/protocol";
-import { slugify } from "@/lib/markdown/markdown";
 import { dataUriParts, extractDataImages, imageExt, pointImagesAt } from "@/lib/storage/archive";
 import { LOCAL_ID, remoteId } from "@/lib/sync/protocol";
 import { sha256Hex } from "../auth/tokens";

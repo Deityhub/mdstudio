@@ -25,7 +25,7 @@ describe("saved AI integrations", () => {
     expect(JSON.stringify(localStorage)).not.toContain("secret-key");
   });
 
-  it("remembers integrations and the selection after a reload, but asks for the key again", async () => {
+  it("remembers integrations, selection, and key in sessionStorage after a reload, and asks again if cleared", async () => {
     const first = await load();
     const id = first.ai.add({ provider: "anthropic", name: "Work", apiKey: "k" });
     const model = first.modelsFor(first.ai.get().items[0]!)[1]!;
@@ -33,10 +33,14 @@ describe("saved AI integrations", () => {
     const second = await load();
     expect(second.ai.get().items[0]).toMatchObject({ id, name: "Work" });
     expect(second.ai.get().selected).toEqual({ id, model });
-    expect(second.needsKey(second.ai.get(), id)).toBe(true);
-    expect(second.ai.connection()).toBeNull();
-    second.ai.update(id, { apiKey: "again" });
-    expect(second.ai.connection()).toMatchObject({ apiKey: "again", model });
+    expect(second.needsKey(second.ai.get(), id)).toBe(false);
+    expect(second.ai.connection()).toMatchObject({ apiKey: "k", model });
+    sessionStorage.clear();
+    const third = await load();
+    expect(third.needsKey(third.ai.get(), id)).toBe(true);
+    expect(third.ai.connection()).toBeNull();
+    third.ai.update(id, { apiKey: "again" });
+    expect(third.ai.connection()).toMatchObject({ apiKey: "again", model });
   });
 
   it("lists the built-in models for a provider, or what the provider returned after a refresh", async () => {
@@ -225,5 +229,12 @@ describe("integrations kept in the account", () => {
     const { ai } = await load();
     await ai.joinCloud(fakeRemote([cloudItem({ models: ["m1", "m2"] })]), vi.fn());
     expect(ai.get().selected).toEqual({ id: "cloud1abc", model: "m1" });
+  });
+  it("remembers API keys in sessionStorage across reloads", async () => {
+    const first = await load();
+    const id = first.ai.add({ provider: "openai", apiKey: "sk-session" });
+    const second = await load();
+    expect(second.ai.get().keys[id]).toBe("sk-session");
+    expect(second.ai.connection()).toMatchObject({ apiKey: "sk-session" });
   });
 });

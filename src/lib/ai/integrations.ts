@@ -36,7 +36,22 @@ export type Remote = {
 };
 
 const KEY = "mdstudio-ai-integrations";
+const KEYS_KEY = "mdstudio-ai-keys";
 const EMPTY: AiState = { items: [], keys: {}, selected: null, cloud: "off", cloudLimit: null };
+
+function storedKeys(): Record<string, string> {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(KEYS_KEY) ?? "null");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 function stored(): Pick<AiState, "items" | "selected"> {
   try {
@@ -55,7 +70,7 @@ function stored(): Pick<AiState, "items" | "selected"> {
   }
 }
 
-let state: AiState = { ...EMPTY, ...stored() };
+let state: AiState = { ...EMPTY, ...stored(), keys: storedKeys() };
 const listeners = new Set<() => void>();
 // What reads and saves the account's list while signed in, and who to tell when a save fails.
 let remote: Remote | null = null;
@@ -76,6 +91,11 @@ function change(next: AiState) {
     localStorage.setItem(KEY, JSON.stringify({ items, selected: next.selected }));
   } catch {
     /* private mode: integrations are simply not remembered */
+  }
+  try {
+    sessionStorage.setItem(KEYS_KEY, JSON.stringify(next.keys));
+  } catch {
+    /* private mode: keys are simply not remembered */
   }
   for (const l of listeners) l();
 }

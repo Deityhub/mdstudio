@@ -504,7 +504,7 @@ describe("a draft edited live with other people", () => {
     applyCollabText(db, remoteId(U, "d1"), text, ++clock, DEFAULT_REVISIONS);
 
   it("is marked live on a device that pulls, and its text is left to the room from then on", async () => {
-    const { a, b } = await shared();
+    const { b } = await shared();
     await goLive();
     await b.run();
     expect((await b.meta.get("d1"))?.collab).toBe(true);
