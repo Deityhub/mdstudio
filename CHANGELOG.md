@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.1 (2026-12-13)
+
+### Features
+
+- fix many portability checks at once with AI (#130)
+- add Google Drive integration with OAuth connect, import, and save-to-Drive (#125)
+- BYOK AI keys in sessionStorage + stateless proxy fallback for CORS-blocked providers (#129)
+
+### Fixes
+
+- preserve scroll and full highlight on shared review comments (#133)
+
 ## 0.10.0 (2026-12-13)
 
 ### Features
