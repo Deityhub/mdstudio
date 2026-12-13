@@ -151,7 +151,7 @@ import {
   joinFrontMatter,
 } from "@/lib/markdown/markdown";
 import { parseProfile } from "@/lib/markdown/profiles";
-import type { Context, Edit, Snapshot } from "@/lib/editor/editing";
+import type { Change, Context, Edit, Snapshot } from "@/lib/editor/editing";
 import { findLinkAt, insertImage, insertLink, type FoundLink } from "@/lib/editor/editing-insert";
 import { hydrateDiagrams, renderDiagramFor, withCachedDiagrams } from "@/lib/markdown/diagrams";
 import { useEasedValue } from "@/lib/ui/useEasedValue";
@@ -174,7 +174,8 @@ import {
 import type { EditorHandle } from "./MarkdownEditor";
 import { AiWriter } from "./AiWriter";
 import { AiEditDialog, type AiEdit } from "./AiEditDialog";
-import { canFix, fixInstruction, fixTarget } from "@/lib/ai/fix";
+import { AiBulkFixDialog, type BulkFix } from "./AiBulkFixDialog";
+import { canFix, fixInstruction, fixTarget, groupFixes } from "@/lib/ai/fix";
 import { AiMenuItems } from "./AiMenuItems";
 import { AiIntegrationsDialog } from "./AiIntegrationsDialog";
 import type { AiActionId } from "@/lib/ai/actions";
@@ -251,6 +252,7 @@ export function Studio({ docId }: { docId: string }) {
   const [tableDialog, setTableDialog] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [aiEdit, setAiEdit] = useState<(AiEdit & { from: number; to: number }) | null>(null);
+  const [bulkFix, setBulkFix] = useState<BulkFix | null>(null);
   const [aiIntegrations, setAiIntegrations] = useState(false);
   const [selRect, setSelRect] = useState<{ x: number; top: number; bottom: number } | null>(null);
   const toolbar = useRef<ToolbarHandle>(null);
@@ -321,6 +323,42 @@ export function Studio({ docId }: { docId: string }) {
     e.apply({ changes: [{ from, to, insert }], from, to: from + insert.length });
     setAiEdit(null);
     toast.success("AI suggestion applied", { description: "Undo puts the old text back." });
+  };
+  /** Groups the checks the AI can fix by their block, for one pass over the whole draft. */
+  const fixAllIssues = () => {
+    const groups = groupFixes(content, issues);
+    if (!groups.length) {
+      toast.info("Nothing here the AI can fix");
+      return;
+    }
+    setBulkFix({ groups, text: content });
+  };
+  /**
+   * Puts every accepted block back in one step, unless a block's text changed while the AI was
+   * working; a block that moved is skipped and counted, the others still go in.
+   */
+  const acceptBulkFix = (changes: Change[]) => {
+    const e = editor.current;
+    if (!e || !bulkFix) return;
+    const now = e.getSnapshot().text;
+    const ok = [...changes]
+      .sort((a, b) => a.from - b.from)
+      .filter((c) => now.slice(c.from, c.to) === bulkFix.text.slice(c.from, c.to));
+    if (!ok.length) {
+      toast.error("The draft changed, so nothing was replaced");
+      return;
+    }
+    const first = ok[0]!;
+    e.apply({ changes: ok, from: first.from, to: first.from + first.insert.length });
+    setBulkFix(null);
+    const skipped = changes.length - ok.length;
+    toast.success(`AI fixed ${ok.length} block${ok.length === 1 ? "" : "s"}`, {
+      description: skipped
+        ? `${skipped} block${skipped === 1 ? "" : "s"} changed while the AI worked, so ${
+            skipped === 1 ? "it was" : "they were"
+          } left out. Undo brings the old text back.`
+        : "Undo puts the old text back.",
+    });
   };
   const preview = useRef<HTMLDivElement>(null);
   const install = useInstallPrompt();
@@ -908,6 +946,7 @@ export function Studio({ docId }: { docId: string }) {
     () => runChecks(deferred, profile, checkConfig).issues,
     [deferred, profile, checkConfig],
   );
+  const fixableIssues = issues.filter(canFix);
   const outline = useMemo(() => getOutline(deferred), [deferred]);
   const stats = useMemo(() => getStats(deferred), [deferred]);
   const fm = useMemo(() => splitFrontMatter(content), [content]);
@@ -1884,6 +1923,8 @@ export function Studio({ docId }: { docId: string }) {
           issues={issues}
           onGo={(l) => goToLine(l)}
           onFix={fixIssue}
+          fixableCount={fixableIssues.length}
+          onFixAll={fixAllIssues}
           onOpenRules={() => setRulesOpen(true)}
         />
       )}
@@ -2599,7 +2640,20 @@ export function Studio({ docId }: { docId: string }) {
           onClose={() => setComposing(null)}
           onSubmit={submitThread}
         />
-        <AiEditDialog edit={aiEdit} onClose={() => setAiEdit(null)} onAccept={acceptAi} />
+        <AiEditDialog
+          edit={aiEdit}
+          profile={profile}
+          checkConfig={checkConfig}
+          onClose={() => setAiEdit(null)}
+          onAccept={acceptAi}
+        />
+        <AiBulkFixDialog
+          state={bulkFix}
+          profile={profile}
+          checkConfig={checkConfig}
+          onClose={() => setBulkFix(null)}
+          onAccept={acceptBulkFix}
+        />
         <AiIntegrationsDialog open={aiIntegrations} onOpenChange={setAiIntegrations} />
         <ShortcutsDialog
           open={shortcuts}
@@ -2682,17 +2736,28 @@ function ChecksPanel({
   issues,
   onGo,
   onFix,
+  fixableCount,
+  onFixAll,
   onOpenRules,
 }: {
   issues: Issue[];
   onGo: (l: number) => void;
   onFix: (issue: Issue) => void;
+  fixableCount: number;
+  onFixAll: () => void;
   onOpenRules: () => void;
 }) {
   const rules = (
-    <Button variant="outline" size="sm" className="w-full" onClick={onOpenRules}>
-      <SlidersHorizontal className="size-4" /> Rules
-    </Button>
+    <>
+      {fixableCount > 0 && (
+        <Button variant="outline" size="sm" className="w-full" onClick={onFixAll}>
+          <Sparkles className="size-4" /> Fix all with AI ({fixableCount})
+        </Button>
+      )}
+      <Button variant="outline" size="sm" className="w-full" onClick={onOpenRules}>
+        <SlidersHorizontal className="size-4" /> Rules
+      </Button>
+    </>
   );
   if (!issues.length)
     return (
