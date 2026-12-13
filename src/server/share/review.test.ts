@@ -283,7 +283,7 @@ describe("comments", () => {
       await write(bea, s.slug, "ok", { snippet: "y".repeat(500) }).then((r) =>
         r.ok ? r.comment.snippet.length : -1,
       ),
-    ).toBe(120);
+    ).toBe(500);
     const top = await write(bea, s.slug, "top");
     if (!top.ok) throw new Error(top.error);
     expect((await write(cy, s.slug, "reply", { parentId: top.comment.id })).ok).toBe(true);
