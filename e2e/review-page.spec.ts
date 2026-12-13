@@ -96,7 +96,11 @@ test("readers sign in to comment on selected words, reply, and take a comment ba
   await expect(page.getByText("The writer is taking comments.")).toBeVisible();
   await page.getByRole("button", { name: "Sign in to read and write comments" }).click();
   await signInOnPage(page, reviewer.email);
-  await expect(page.getByText("The writer is taking comments.")).toBeHidden({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Sign in to read and write comments" })).toBeHidden(
+    {
+      timeout: 20_000,
+    },
+  );
 
   await selectWords(page, "Friday");
   await page.getByRole("button", { name: "Comment on selection" }).click();
@@ -264,7 +268,11 @@ test("a page with no comments yet is centred from the start, and makes room once
   await page.goto(`/s/${slug}`);
   await page.getByRole("button", { name: "Sign in to read and write comments" }).click();
   await signInOnPage(page, reviewer.email);
-  await expect(page.getByText("The writer is taking comments.")).toBeHidden({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Sign in to read and write comments" })).toBeHidden(
+    {
+      timeout: 20_000,
+    },
+  );
 
   // signed in, with nothing written yet: the column is empty, so the text is centred and narrow
   const main = async () => (await page.getByRole("main").boundingBox())!;

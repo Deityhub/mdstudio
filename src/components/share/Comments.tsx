@@ -568,10 +568,14 @@ export function ShareComments({
         </p>
       )}
       {item.kind === "notice" && !item.message && (
-        <p className="text-muted-foreground">
-          The writer is taking comments.{" "}
+        <div>
+          <p className="text-muted-foreground">The writer is taking comments.</p>
           {account.user ? (
-            "Confirm your email address to read and write them."
+            !account.user.emailVerified ? (
+              <p className="text-muted-foreground">
+                Confirm your email address to read and write them.
+              </p>
+            ) : null
           ) : (
             <button
               type="button"
@@ -581,7 +585,7 @@ export function ShareComments({
               Sign in to read and write comments
             </button>
           )}
-        </p>
+        </div>
       )}
       {item.kind === "draft" && (
         <div className="grid gap-2">
