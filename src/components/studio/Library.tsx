@@ -25,9 +25,9 @@ import {
   Users,
   LogOut,
   Save,
-  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Dialog,
   DialogContent,
@@ -457,7 +457,7 @@ export function Library({
                   onSelect={() => handleGDriveFileSave(d)}
                 >
                   {saveToDrivePending?.id === d.id ? (
-                    <Loader2 className="size-3.5" />
+                    <Spinner className="size-3.5" />
                   ) : (
                     <Save className="size-3.5" />
                   )}
