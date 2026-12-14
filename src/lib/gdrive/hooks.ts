@@ -6,6 +6,7 @@
 //      Tokens are cached in sessionStorage with a 5-minute safety buffer.
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useAccount } from "@/lib/account/store";
 import { configurePicker, gdriveApi, type GDriveStatus } from "./api";
 import {
   clearPickerToken,
@@ -19,6 +20,7 @@ import {
 } from "./picker";
 
 export function useGDrive() {
+  const account = useAccount();
   const [status, setStatus] = useState<GDriveStatus | null>(null);
   const [pickerConfigured, setPickerConfigured] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -45,7 +47,7 @@ export function useGDrive() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [account.user?.id, account.loaded]);
 
   const connected = status?.available === true && status?.connected === true;
 

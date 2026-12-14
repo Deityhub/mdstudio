@@ -97,6 +97,19 @@ describe("publishFile, committing", () => {
     expect(gh.fileAt("octo/blog", "main", "posts/launch.md")?.content).toBe(TEXT);
   });
 
+  it("publishes a local draft directly from the sent content without needing it in the cloud", async () => {
+    const r = ok(await publish({ id: "d2", content: "# Local draft", title: "Local draft" }));
+    expect(r.result).toMatchObject({ kind: "file" });
+    expect(gh.fileAt("octo/blog", "main", "posts/launch.md")?.content).toBe("# Local draft");
+    const [pub] = await getPublications(db, "a", "d2");
+    expect(pub).toMatchObject({
+      kind: "file",
+      repo: "octo/blog",
+      branch: "main",
+      path: "posts/launch.md",
+    });
+  });
+
   it("puts images that are pasted into the text in files too, so no base64 is committed", async () => {
     await pushDocs(
       db,

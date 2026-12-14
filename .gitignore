@@ -16,6 +16,8 @@ test-results
 *.db
 *.db-journal
 
+.kilo
+
 # tests
 /test-results
 /playwright-report

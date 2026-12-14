@@ -72,13 +72,14 @@ export function PublishDialog({
   open,
   onOpenChange,
   beforePublish,
+  inCloud,
   config,
 }: {
   draft: MdDocument | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Saves the draft and brings the cloud up to date, so what is published is the latest text. */
   beforePublish: () => Promise<void>;
+  inCloud: boolean;
   config: CheckConfig;
 }) {
   const [status, setStatus] = useState<GithubStatus | null>(null);
@@ -223,6 +224,7 @@ export function PublishDialog({
           path: path.trim(),
           mode,
           ...(message.trim() && { message: message.trim() }),
+          ...(!inCloud && { content: draft.content, title: draft.title }),
           ...(images > 0 && { images: usedImages(draft.content, draft.images) }),
           ...(overwrite && { overwrite: true }),
         }),
@@ -238,6 +240,7 @@ export function PublishDialog({
           public: gistPublic,
           ...(gistFile.trim() && { filename: gistFile.trim() }),
           ...(gistNote.trim() && { description: gistNote.trim() }),
+          ...(!inCloud && { content: draft.content, title: draft.title }),
         }),
       );
     });
@@ -317,26 +320,41 @@ export function PublishDialog({
 
         {connected && !done && (
           <>
-            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-              Connected as <strong className="text-foreground">{status?.login}</strong>
-              {!status?.private && (
+            <div className="flex flex-col gap-1">
+              <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+                Connected as <strong className="text-foreground">{status?.login}</strong>
                 <button
                   type="button"
-                  className="text-primary underline-offset-4 hover:underline"
-                  onClick={() => connect(true)}
+                  className="underline-offset-4 hover:underline"
+                  disabled={busy !== null}
+                  onClick={() => void disconnect()}
                 >
-                  Allow private repositories
+                  Disconnect
                 </button>
-              )}
-              <button
-                type="button"
-                className="underline-offset-4 hover:underline"
-                disabled={busy !== null}
-                onClick={() => void disconnect()}
-              >
-                Disconnect
-              </button>
-            </p>
+              </p>
+
+              <div className="flex gap-3 text-sm">
+                {!status?.available && (
+                  <button
+                    type="button"
+                    className="text-primary underline-offset-4 hover:underline"
+                    disabled={busy !== null}
+                    onClick={() => connect(allowPrivate)}
+                  >
+                    Reconnect GitHub
+                  </button>
+                )}
+                {!status?.private && (
+                  <button
+                    type="button"
+                    className="text-primary underline-offset-4 hover:underline"
+                    onClick={() => connect(true)}
+                  >
+                    Allow private repositories
+                  </button>
+                )}
+              </div>
+            </div>
 
             <Tabs value={tab} onValueChange={setTab}>
               <TabsList className="grid w-full grid-cols-2">
