@@ -13,6 +13,7 @@ import {
   tooManyResponse as tooMany,
 } from "../auth/http";
 import { hit } from "../auth/limits";
+import { remoteId } from "@/lib/sync/protocol";
 import { refreshCollabText } from "../collab/routes";
 import { limitsFor } from "../limits/request";
 import { redirectUri } from "../auth/routes";
@@ -36,6 +37,7 @@ import {
   listRepos,
   publishFile,
   publishGist,
+  removePublicationsOf,
 } from "./publish";
 
 const HOUR = 3_600_000;
@@ -173,6 +175,14 @@ export const publicationsHandler = (request: Request, localId: string) =>
     json({ publications: await getPublications(db, user.id, localId) }),
   );
 
+/** Deletes the GitHub publications remembered for a draft when the draft itself is removed. */
+export const removePublicationsHandler = (request: Request, localId: string) =>
+  withVerifiedUser(request, async (user, db) => {
+    if (!sameOrigin(request)) return json({ error: "forbidden" }, 403);
+    await removePublicationsOf(db, remoteId(user.id, localId));
+    return json({ ok: true });
+  });
+
 /** `{ target: "file", ... }` commits (or opens a pull request); `{ target: "gist", ... }` makes a gist. */
 export const publishHandler = (request: Request) =>
   withVerifiedUser(request, async (user, db) => {
@@ -185,8 +195,10 @@ export const publishHandler = (request: Request) =>
     // publishing is limited per account, so a script cannot churn commits
     const t = await hit(db, `ghpublish:${user.id}`, limits.github_publishes_per_hour, HOUR);
     if (!t.allowed) return tooMany(t.retryAfter);
-    // a draft edited live is published as its room has it now, not as the last saved copy
-    if (typeof body["id"] === "string") await refreshCollabText(request, db, user.id, body["id"]);
+    // a draft edited live is published as its room has it now, not as the last saved copy.
+    // Local drafts carry their content in the body and are not in the cloud, so skip the sync.
+    if (typeof body["id"] === "string" && body["content"] === undefined)
+      await refreshCollabText(request, db, user.id, body["id"]);
     const r =
       body["target"] === "file"
         ? await publishFile(db, cfg.key, cfg.urls, user.id, body as never)

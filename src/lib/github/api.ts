@@ -72,6 +72,11 @@ export const githubApi = {
         `/api/github/publications/${encodeURIComponent(id)}`,
       )
     ).publications,
+  /** Deletes the publications remembered for a draft (best effort: it may not be published). */
+  removePublications: async (id: string) =>
+    send<{ ok: boolean }>(`/api/github/publications/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
   publishFile: async (input: FilePublish) =>
     (
       await send<{ result: PublishResult }>(

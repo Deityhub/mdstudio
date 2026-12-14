@@ -48,6 +48,7 @@ import { useGDrive } from "@/lib/gdrive/hooks";
 import { gdriveApi } from "@/lib/gdrive/api";
 import { downloadFile } from "@/lib/gdrive/driveBrowser";
 import { DriveError } from "@/lib/gdrive/protocol";
+import { githubApi } from "@/lib/github/api";
 import { type CloudRevision, fetchCloudRevision, listCloudRevisions } from "@/lib/sync/revisions";
 import { cloudOwners, isVisibleDoc } from "@/lib/sync/meta";
 import { ClientOnly, Link, useNavigate } from "@tanstack/react-router";
@@ -1352,12 +1353,16 @@ export function Studio({ docId }: { docId: string }) {
     await flush();
     if (account) await syncNow(account.id);
   };
+  const flushOnly = async () => {
+    await flush();
+  };
   // the draft whose share dialog is open
   const [shareChoice, setShareChoice] = useState<MdDocument | null>(null);
   const [shareTarget, setShareTarget] = useState<MdDocument | null>(null);
   const [collabTarget, setCollabTarget] = useState<MdDocument | null>(null);
   // the draft whose publish-to-GitHub dialog is open
   const [publishTarget, setPublishTarget] = useState<MdDocument | null>(null);
+  const publishInCloud = !!publishTarget && cloudOn && cloudDrafts.linked.has(publishTarget.id);
   // Back from GitHub after connecting, the dialog the writer left is opened again on its draft.
   useEffect(() => {
     if (!accountLoaded) return;
@@ -1632,9 +1637,24 @@ export function Studio({ docId }: { docId: string }) {
     // an edit still waiting for its autosave must not write the draft back after it is deleted
     if (d.id === docId) pending.current = null;
     // clean up the Drive destination, whether this is a local-only draft or one also synced to the cloud
-    await gdriveApi.removeDestination(d.id).catch(() => {
-      // best effort: the destination may already be gone or Drive may not be connected
-    });
+    // await gdriveApi.removeDestination(d.id).catch(() => {
+    //   // best effort: the destination may already be gone or Drive may not be connected
+    // });
+    // clean up the GitHub publications remembered for this draft, same as Drive above
+    // await githubApi.removePublications(d.id).catch(() => {
+    //   // best effort: the draft may never have been published, or GitHub may not be connected
+    // });
+    try {
+      await Promise.all([
+        // clean up the Drive destination, whether this is a local-only draft or one also synced to the cloud
+        gdriveApi.removeDestination(d.id),
+        // clean up the GitHub publications, whether this is a local-only draft or one also synced to the cloud
+        githubApi.removePublications(d.id),
+      ]);
+    } catch (_err) {
+      // best effort: the destination may already be gone
+    }
+
     await documentStore.remove(d.id);
     historyStore.clear(d.id).catch(console.error);
     const rest = docs.filter((x) => x.id !== d.id);
@@ -1813,10 +1833,10 @@ export function Studio({ docId }: { docId: string }) {
         ? [
             cmd("Share", () => setShareTarget(doc), "link review publish"),
             cmd("Edit together", () => setCollabTarget(doc), "collaborate invite live"),
-            ...(githubPublish
-              ? [cmd("Publish to GitHub", () => setPublishTarget(doc), "commit gist")]
-              : []),
           ]
+        : []),
+      ...(githubPublish && doc
+        ? [cmd("Publish to GitHub", () => setPublishTarget(doc), "commit gist")]
         : []),
       ...outline.map((h): SearchEntry => ({
         id: `heading:${h.line}`,
@@ -1849,7 +1869,7 @@ export function Studio({ docId }: { docId: string }) {
     return undefined;
   };
   // one menu for what leaves the studio: publishing too, once the draft is in the cloud
-  const canPublish = inCloud && githubPublish;
+  const canPublish = githubPublish;
   const panelButtons = (
     [
       ["checks", errCount ? AlertTriangle : CheckCircle2, "Checks"],
@@ -2534,7 +2554,8 @@ export function Studio({ docId }: { docId: string }) {
           draft={publishTarget && doc && publishTarget.id === doc.id ? doc : publishTarget}
           open={publishTarget !== null}
           onOpenChange={(open) => !open && setPublishTarget(null)}
-          beforePublish={bringCloudUpToDate}
+          beforePublish={publishInCloud ? bringCloudUpToDate : flushOnly}
+          inCloud={publishInCloud}
           config={checkConfig}
         />
         <Dialog open={toDelete !== null} onOpenChange={(open) => !open && setToDelete(null)}>
