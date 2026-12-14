@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 (2026-12-14)
+
+### Features
+
+- update .gitignore and enhance ESLint config; improve button spinner styling
+- publish local drafts to GitHub, reconnect, and clean up GitHub publications on delete
+
 ## 0.10.1 (2026-12-14)
 
 ### Fixes
