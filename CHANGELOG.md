@@ -4,8 +4,14 @@
 
 ### Features
 
-- update .gitignore and enhance ESLint config; improve button spinner styling
-- publish local drafts to GitHub, reconnect, and clean up GitHub publications on delete
+- publish local drafts to GitHub directly from their local content, gated by GitHub publishing being configured instead of requiring the draft to be in the cloud
+- add a Reconnect GitHub button to the publish dialog so a revoked or expired token can be re-authorized without leaving the dialog
+
+### Fixes
+
+- Google Drive connection status now refreshes on login while the editor is already mounted, so import-from-Drive and save-to-Drive appear immediately instead of requiring a reload
+- the Library per-draft Publish menu item now appears for any draft, not only ones already saved to the cloud
+- deleting a draft removes its remembered GitHub publications, mirroring the existing best-effort Drive destination cleanup
 
 ## 0.10.1 (2026-12-14)
 
