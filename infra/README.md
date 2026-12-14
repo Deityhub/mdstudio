@@ -47,6 +47,15 @@ type "Web application") with the authorized redirect URI `<your address>/api/aut
 `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `PUBLIC_URL` behind a proxy). Without both, the
 button is not shown.
 
+## Google Drive (optional)
+
+To let writers import from and save drafts to Google Drive, create another OAuth client in the same
+Google Cloud console project with callback URI `<your address>/api/auth/google/callback`, then set
+`GDRIVE_CLIENT_ID`, `GDRIVE_CLIENT_SECRET` and `GDRIVE_TOKEN_KEY` (32 random bytes base64,
+`openssl rand -base64 32`). Optionally set `GDRIVE_API_KEY` to enable the client-side File Picker
+for importing and saving files directly from the browser. Without all three required vars, the
+Google Drive row does not appear in Settings → Connections.
+
 ## Linking accounts
 
 Google and GitHub sign-in work the same way. A sign-in the provider has already seen goes to the same

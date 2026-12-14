@@ -18,7 +18,7 @@ import { useRealtime } from "@/lib/realtime/hooks";
 import type { RealtimeEvent } from "@/lib/realtime/protocol";
 import { commentsApi, ShareError } from "@/lib/share/api";
 import { applyCommentEvent, upsertComment } from "@/lib/share/live";
-import { type Block, type Thread, blockText, placeComments, plainText } from "@/lib/share/anchor";
+import { type Block, type Thread, placeComments, plainText } from "@/lib/share/anchor";
 import { clearHighlights, highlightSnippet } from "@/lib/share/highlight";
 import { MAX_COMMENT_LENGTH, type ShareComment } from "@/lib/share/protocol";
 import { ReaderSignIn } from "./ReaderSignIn";
@@ -241,14 +241,17 @@ type Item =
       message?: "updated" | "revoked";
     };
 
-/** The top-level block of the page that holds a node, if any. */
+/** The block of the page that holds a node, if any. Walks up to the nearest ancestor with `data-sl`. */
 const blockOf = (root: HTMLElement, node: Node | null) => {
   let el = node instanceof Element ? node : (node?.parentElement ?? null);
-  while (el && el.parentElement !== root) el = el.parentElement;
-  return el && Number(el.getAttribute("data-sl")) ? el : null;
+  while (el && el !== root) {
+    if (Number(el.getAttribute("data-sl"))) return el;
+    el = el.parentElement;
+  }
+  return null;
 };
 const blockAt = (root: HTMLElement, line: number) =>
-  Array.from(root.children).find((el) => Number(el.getAttribute("data-sl")) === line) ?? null;
+  root.querySelector<HTMLElement>(`[data-sl="${line}"]`) ?? null;
 
 /**
  * Comments on a shared copy, the way a document review works: the reader selects words, a "Comment"
@@ -276,6 +279,7 @@ export function ShareComments({
   onSideChange?: (shown: boolean) => void;
 }) {
   const account = useAccount();
+  const accountLoaded = account.loaded;
   const ready = enabled && cloudReady(account);
   const wide = useWide();
   const [comments, setComments] = useState<ShareComment[]>([]);
@@ -303,7 +307,7 @@ export function ShareComments({
     const root = body.current;
     if (!root || !enabled) return setBlocks([]);
     setBlocks(
-      Array.from(root.children).flatMap((el) => {
+      Array.from(root.querySelectorAll<HTMLElement>("[data-sl]")).flatMap((el) => {
         const line = Number(el.getAttribute("data-sl"));
         return line ? [{ line, text: plainText(el.textContent ?? "") }] : [];
       }),
@@ -353,7 +357,8 @@ export function ShareComments({
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [];
     if (changed) out.push({ key: "changed", kind: "notice", line: 0, message: changed });
-    if (!ready) out.push({ key: "notice", kind: "notice", line: 0 });
+    // only while this reader cannot comment yet: the column keeps no room for a reader who can
+    if (accountLoaded && !ready) out.push({ key: "notice", kind: "notice", line: 0 });
     for (const [line, threads] of [...byLine].sort((a, b) => a[0] - b[0]))
       for (const thread of threads)
         out.push({ key: thread.comment.id, kind: "thread", line, thread, loose: false });
@@ -361,7 +366,7 @@ export function ShareComments({
     for (const thread of loose)
       out.push({ key: thread.comment.id, kind: "thread", line: Infinity, thread, loose: true });
     return out;
-  }, [byLine, loose, draft, ready, changed]);
+  }, [byLine, loose, draft, ready, changed, accountLoaded]);
   // the column only counts as there while something is in it: the page makes room for it then
   const side = enabled && wide && open && items.length > 0;
   useEffect(() => onSideChange?.(side), [side, onSideChange]);
@@ -421,7 +426,7 @@ export function ShareComments({
       // the words in the block where the selection starts
       const inBlock = range.cloneRange();
       if (!block.contains(range.endContainer)) inBlock.setEndAfter(block.lastChild ?? block);
-      const snippet = blockText(inBlock.toString());
+      const snippet = plainText(inBlock.toString());
       if (!snippet) return setPicked(null);
       const rect = range.getBoundingClientRect();
       setPicked({
@@ -505,14 +510,28 @@ export function ShareComments({
     await add({ body: text, line: parent.line, snippet: parent.snippet, parentId: parent.id });
   };
 
+  const savedScroll = useRef<number | null>(null);
+  const keepScroll = useCallback(async (fn: () => Promise<unknown>) => {
+    savedScroll.current = window.scrollY;
+    await fn();
+    requestAnimationFrame(() => {
+      if (savedScroll.current !== null) {
+        window.scrollTo(0, savedScroll.current);
+        savedScroll.current = null;
+      }
+    });
+  }, []);
+
   const startComment = () => {
-    if (!picked) return;
-    if (!ready) return setSignIn(true);
-    setDraft({ line: picked.line, snippet: picked.snippet });
-    setActive("draft");
-    setOpen(true);
-    window.getSelection()?.removeAllRanges();
-    setPicked(null);
+    keepScroll(async () => {
+      if (!picked) return;
+      if (!ready) return setSignIn(true);
+      setDraft({ line: picked.line, snippet: picked.snippet });
+      setActive("draft");
+      setOpen(true);
+      window.getSelection()?.removeAllRanges();
+      setPicked(null);
+    });
   };
   const show = (key: string) => {
     setActive(key);
@@ -551,10 +570,14 @@ export function ShareComments({
         </p>
       )}
       {item.kind === "notice" && !item.message && (
-        <p className="text-muted-foreground">
-          The writer is taking comments.{" "}
+        <div>
+          <p className="text-muted-foreground">The writer is taking comments.</p>
           {account.user ? (
-            "Confirm your email address to read and write them."
+            !account.user.emailVerified ? (
+              <p className="text-muted-foreground">
+                Confirm your email address to read and write them.
+              </p>
+            ) : null
           ) : (
             <button
               type="button"
@@ -564,11 +587,11 @@ export function ShareComments({
               Sign in to read and write comments
             </button>
           )}
-        </p>
+        </div>
       )}
       {item.kind === "draft" && (
         <div className="grid gap-2">
-          <p className="border-l-2 border-warning pl-2 text-xs text-muted-foreground">
+          <p className="line-clamp-2 border-l-2 border-warning pl-2 text-xs text-muted-foreground">
             {item.snippet}
           </p>
           <Composer
@@ -576,9 +599,11 @@ export function ShareComments({
             submitLabel="Comment"
             onCancel={() => setDraft(null)}
             onSubmit={async (text) => {
-              const made = await add({ body: text, line: item.line, snippet: item.snippet });
-              setDraft(null);
-              setActive(made.id);
+              await keepScroll(async () => {
+                const made = await add({ body: text, line: item.line, snippet: item.snippet });
+                setDraft(null);
+                setActive(made.id);
+              });
             }}
           />
         </div>

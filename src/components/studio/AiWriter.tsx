@@ -26,6 +26,7 @@ import { ai, useAi } from "@/lib/ai/integrations";
 import { renderMarkdown } from "@/lib/markdown/markdown";
 import { AiPicker } from "./AiPicker";
 import { useStickToBottom } from "./useStickToBottom";
+import { Spinner } from "../ui/spinner";
 
 export function AiWriter({
   content,
@@ -267,7 +268,10 @@ export function AiWriter({
           )}
           {busy && (
             <p role="status" className="text-sm text-muted-foreground">
-              {output ? "Writing…" : "Thinking…"}
+              <Spinner
+                className="w-full text-muted-foreground"
+                text={output ? "Writing…" : "Thinking…"}
+              />
             </p>
           )}
           {reasoning && (

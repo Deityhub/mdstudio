@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.1 (2026-12-14)
+
+### Fixes
+
+- gate shared-draft comments notice behind account loading state
+- add missing GDRIVE secrets to release workflow
+- preserve scroll and full highlight on shared review comments (#133)
+
 ## 0.10.0 (2026-12-13)
 
 ### Features
