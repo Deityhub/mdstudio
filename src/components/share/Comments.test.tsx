@@ -54,7 +54,7 @@ const comment = (over: Partial<ShareComment> = {}): ShareComment => ({
 
 /** The rendered text of a shared page, with the lines the comments are tied to. */
 function mount(account: Account | null) {
-  if (account) accountStore.set(account);
+  accountStore.set(account ?? signedOut);
   const body = document.createElement("div");
   body.innerHTML = `<p data-sl="3">Ship on Friday.</p>`;
   const shown: boolean[] = [];
