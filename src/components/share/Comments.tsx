@@ -279,6 +279,7 @@ export function ShareComments({
   onSideChange?: (shown: boolean) => void;
 }) {
   const account = useAccount();
+  const accountLoaded = account.loaded;
   const ready = enabled && cloudReady(account);
   const wide = useWide();
   const [comments, setComments] = useState<ShareComment[]>([]);
@@ -357,7 +358,7 @@ export function ShareComments({
     const out: Item[] = [];
     if (changed) out.push({ key: "changed", kind: "notice", line: 0, message: changed });
     // only while this reader cannot comment yet: the column keeps no room for a reader who can
-    if (!ready) out.push({ key: "notice", kind: "notice", line: 0 });
+    if (accountLoaded && !ready) out.push({ key: "notice", kind: "notice", line: 0 });
     for (const [line, threads] of [...byLine].sort((a, b) => a[0] - b[0]))
       for (const thread of threads)
         out.push({ key: thread.comment.id, kind: "thread", line, thread, loose: false });
@@ -365,7 +366,7 @@ export function ShareComments({
     for (const thread of loose)
       out.push({ key: thread.comment.id, kind: "thread", line: Infinity, thread, loose: true });
     return out;
-  }, [byLine, loose, draft, ready, changed]);
+  }, [byLine, loose, draft, ready, changed, accountLoaded]);
   // the column only counts as there while something is in it: the page makes room for it then
   const side = enabled && wide && open && items.length > 0;
   useEffect(() => onSideChange?.(side), [side, onSideChange]);
