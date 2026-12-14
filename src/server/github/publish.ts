@@ -279,11 +279,24 @@ export async function publishFile(
   const sent = Object.values(c.images);
   if (sent.length > MAX_IMAGES || sent.reduce((n, uri) => n + uri.length, 0) > MAX_IMAGE_BYTES)
     return { ok: false, error: "too_large" };
-  const draft = typeof input.id === "string" ? await cloudDraft(db, userId, input.id) : null;
-  if (!draft) return { ok: false, error: "not_found" };
+  let draftId: string;
+  let draftTitle: string;
+  let draftContent: string;
+  const cloud = typeof input.id === "string" ? await cloudDraft(db, userId, input.id) : null;
+  if (cloud) {
+    draftId = cloud.id;
+    draftTitle = cloud.title;
+    draftContent = cloud.content;
+  } else if (input.content !== undefined) {
+    draftId = remoteId(userId, input.id);
+    draftTitle = input.title ?? input.id;
+    draftContent = input.content;
+  } else {
+    return { ok: false, error: "not_found" };
+  }
 
   // the files that go with the text: the images it points at, and any that were pasted into it
-  const inline = extractDataImages(draft.content);
+  const inline = extractDataImages(draftContent);
   const store = {
     ...c.images,
     ...Object.fromEntries(inline.files.map((f) => [f.name, f.dataUri])),
@@ -316,7 +329,7 @@ export async function publishFile(
     );
     if (there.status !== 404 && there.status !== 200) return { ok: false, error: "github_failed" };
     const exists = there.status === 200;
-    const last = await lastOf(db, draft.id, "file");
+    const last = await lastOf(db, draftId, "file");
     const ours = last?.repo === c.repo && last.path === c.path && last.fileSha === there.data?.sha;
     if (exists && !ours && !c.overwrite) return { ok: false, error: "exists" };
 
@@ -357,7 +370,7 @@ export async function publishFile(
       result.url = `${urls.web}/${c.repo}/blob/${c.branch}/${c.path}`;
     } else {
       // a branch of that name may be taken (two publishes in one minute), so number the next ones
-      const wanted = publishBranch(draft.title, now);
+      const wanted = publishBranch(draftTitle, now);
       let created: Reply | undefined;
       for (let n = 1; n <= 5 && created?.status !== 201; n++) {
         branch = n === 1 ? wanted : `${wanted}-${n}`;
@@ -381,7 +394,7 @@ export async function publishFile(
     }
 
     await remember(db, {
-      documentId: draft.id,
+      documentId: draftId,
       kind: "file",
       repo: c.repo,
       branch: c.branch,
@@ -410,10 +423,23 @@ export async function publishGist(
   fetchFn: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<{ ok: true; result: PublishResult } | Fail> {
-  const draft = typeof input.id === "string" ? await cloudDraft(db, userId, input.id) : null;
-  if (!draft) return { ok: false, error: "not_found" };
+  let draftId: string;
+  let draftTitle: string;
+  let draftContent: string;
+  const cloud = typeof input.id === "string" ? await cloudDraft(db, userId, input.id) : null;
+  if (cloud) {
+    draftId = cloud.id;
+    draftTitle = cloud.title;
+    draftContent = cloud.content;
+  } else if (input.content !== undefined) {
+    draftId = remoteId(userId, input.id);
+    draftTitle = input.title ?? input.id;
+    draftContent = input.content;
+  } else {
+    return { ok: false, error: "not_found" };
+  }
   const slug =
-    draft.title
+    draftTitle
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
@@ -427,16 +453,16 @@ export async function publishGist(
   if (input.public !== undefined && typeof input.public !== "boolean")
     return { ok: false, error: "invalid" };
 
-  const hash = await sha256Hex(draft.content);
+  const hash = await sha256Hex(draftContent);
   return withGithub(db, key, urls, userId, fetchFn, async (call) => {
-    const last = await lastOf(db, draft.id, "gist");
+    const last = await lastOf(db, draftId, "gist");
     let done: Reply | undefined;
     if (last?.gistId) {
       const oldName = last.path;
       done = await call("PATCH", `/gists/${encodeURIComponent(last.gistId)}`, {
         description,
         files: {
-          [filename]: { content: draft.content },
+          [filename]: { content: draftContent },
           ...(oldName && oldName !== filename ? { [oldName]: null } : {}),
         },
       });
@@ -448,13 +474,13 @@ export async function publishGist(
       done = await call("POST", "/gists", {
         description,
         public: input.public === true,
-        files: { [filename]: { content: draft.content } },
+        files: { [filename]: { content: draftContent } },
       });
       if (done.status !== 201) return { ok: false, error: "github_failed" };
     }
     const url = String(done.data.html_url);
     await remember(db, {
-      documentId: draft.id,
+      documentId: draftId,
       kind: "gist",
       gistId: String(done.data.id),
       path: filename,

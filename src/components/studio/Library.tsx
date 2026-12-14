@@ -469,7 +469,7 @@ export function Library({
                   <Share2 className="size-3.5" /> Share
                 </DropdownMenuItem>
               )}
-              {cloud?.onPublish && cloud.ids.has(d.id) && (
+              {cloud?.onPublish && (
                 <DropdownMenuItem onSelect={() => cloud.onPublish?.(d)}>
                   <Github className="size-3.5" /> Publish
                 </DropdownMenuItem>

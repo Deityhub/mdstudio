@@ -47,7 +47,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const Comp = asChild ? Slot : "button";
     const busy = !!(pending || loading);
     // a link wrapper (asChild) takes one child, so it gets the busy mark but no spinner
-    const spinner = loading && !asChild ? <Spinner /> : null;
+    const spinner = loading && !asChild ? <Spinner className="w-auto" /> : null;
     return (
       <Comp
         className={cn(buttonVariants({ variant, size, className }))}

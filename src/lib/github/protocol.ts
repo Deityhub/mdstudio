@@ -8,18 +8,16 @@ export const MAX_IMAGES = 20;
 export type PublishMode = "commit" | "pull_request";
 
 export type FilePublish = {
-  /** The draft's own id. It must be in the cloud: the published text is the cloud copy. */
   id: string;
   repo: string;
-  /** The branch to commit to, or the branch a pull request is opened against. */
   branch: string;
   path: string;
   mode: PublishMode;
   message?: string;
-  /** Local images by file name, as data URIs. Only the ones the text refers to are used. */
   images?: Record<string, string>;
-  /** Replace a file that is already there and was not published from this draft. */
   overwrite?: boolean;
+  content?: string;
+  title?: string;
 };
 
 export type GistPublish = {
@@ -27,6 +25,8 @@ export type GistPublish = {
   public?: boolean;
   filename?: string;
   description?: string;
+  content?: string;
+  title?: string;
 };
 
 /** What is remembered about a draft's last publish of each kind, so an update edits the same place. */
