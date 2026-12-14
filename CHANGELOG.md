@@ -2,12 +2,6 @@
 
 ## 0.10.1 (2026-12-14)
 
-### Features
-
-- fix many portability checks at once with AI (#130)
-- add Google Drive integration with OAuth connect, import, and save-to-Drive (#125)
-- BYOK AI keys in sessionStorage + stateless proxy fallback for CORS-blocked providers (#129)
-
 ### Fixes
 
 - gate shared-draft comments notice behind account loading state
