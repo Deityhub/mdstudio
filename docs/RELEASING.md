@@ -121,6 +121,15 @@ credentials as repository secrets: `gh secret set GOOGLE_CLIENT_ID` and
 Previews do not offer Google sign-in (their addresses change); for local development create a second
 client with `http://localhost:8080/api/auth/google/callback` and export the two values before `bun run dev`.
 
+## Google Drive
+
+To enable Google Drive import/save, store three more repository secrets:
+`gh secret set GDRIVE_CLIENT_ID`, `gh secret set GDRIVE_CLIENT_SECRET`, and
+`gh secret set GDRIVE_TOKEN_KEY` (`openssl rand -base64 32`). Optionally
+`gh secret set GDRIVE_API_KEY` enables the client-side File Picker. The release workflow sends all
+four to the Worker (skipping any that are unset). Without `GDRIVE_CLIENT_ID`,
+`GDRIVE_CLIENT_SECRET` and `GDRIVE_TOKEN_KEY`, the Google Drive row stays hidden in Settings → Connections.
+
 ## GitHub sign-in
 
 Create an OAuth app (GitHub → Settings → Developer settings → OAuth Apps) with the homepage
