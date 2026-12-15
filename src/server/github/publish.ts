@@ -2,7 +2,7 @@
 // the cloud (the editor syncs first); images come with the request because they live in the
 // browser. Everything goes in one commit through git's own objects (blobs, a tree, a commit and a
 // branch update), so the file and its images land together or not at all. The token is opened only
-// here and only ever sent to GitHub.
+// here and only ever sent to GitHub, renewed first when it is close to expiring (tokens.ts).
 import { and, eq } from "drizzle-orm";
 import { githubConnections, githubPublications } from "../../../infra/db/schema";
 import {
@@ -25,8 +25,8 @@ import { LOCAL_ID, remoteId } from "@/lib/sync/protocol";
 import { sha256Hex } from "../auth/tokens";
 import type { Db } from "../db";
 import { cloudDraft } from "../share/service";
-import { type GithubUrls, apiHeaders } from "./client";
-import { githubToken } from "./connect";
+import { type GithubApp, type GithubUrls, apiHeaders } from "./client";
+import { validGithubToken } from "./tokens";
 
 export type PublishError =
   | "not_found"
@@ -68,19 +68,26 @@ function github(urls: GithubUrls, token: string, fetchFn: typeof fetch) {
 }
 type Call = ReturnType<typeof github>;
 
-/** Opens the token, runs `work`, and turns GitHub refusing it or being unreachable into answers. */
+/** Opens the token (refreshing it first if it is about to expire), runs `work`, and turns GitHub
+ * refusing it or being unreachable into answers. */
 async function withGithub<T>(
   db: Db,
   key: CryptoKey,
+  app: GithubApp,
   urls: GithubUrls,
   userId: string,
   fetchFn: typeof fetch,
+  now: number,
   work: (call: Call) => Promise<T | Fail>,
 ): Promise<T | Fail> {
-  const token = await githubToken(db, key, userId);
-  if (!token) return { ok: false, error: "not_connected" };
+  const opened = await validGithubToken(db, key, app, urls, userId, fetchFn, now);
+  if (!opened.ok)
+    return {
+      ok: false,
+      error: opened.reason === "not_connected" ? "not_connected" : "github_failed",
+    };
   try {
-    return await work(github(urls, token, fetchFn));
+    return await work(github(urls, opened.token, fetchFn));
   } catch (error) {
     if (error instanceof Unauthorized) {
       // revoked at GitHub: forget it, so the writer is asked to connect again
@@ -167,50 +174,65 @@ const lastOf = async (db: Db, documentId: string, kind: "file" | "gist") =>
 export const listRepos = (
   db: Db,
   key: CryptoKey,
+  app: GithubApp,
   urls: GithubUrls,
   userId: string,
   fetchFn: typeof fetch = fetch,
+  now = Date.now(),
 ) =>
-  withGithub<{ ok: true; repos: RepoInfo[] }>(db, key, urls, userId, fetchFn, async (call) => {
-    const repos: RepoInfo[] = [];
-    for (let page = 1; page <= 2; page++) {
-      const r = await call(
-        "GET",
-        `/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page=${page}`,
-      );
-      if (r.status !== 200) return { ok: false, error: "github_failed" };
-      for (const x of r.data as {
-        full_name: string;
-        private: boolean;
-        default_branch: string;
-        permissions?: { push?: boolean };
-      }[])
-        if (x.permissions?.push)
-          repos.push({
-            fullName: x.full_name,
-            private: x.private,
-            defaultBranch: x.default_branch,
-          });
-      if (r.data.length < 100) break;
-    }
-    return { ok: true, repos };
-  });
+  withGithub<{ ok: true; repos: RepoInfo[] }>(
+    db,
+    key,
+    app,
+    urls,
+    userId,
+    fetchFn,
+    now,
+    async (call) => {
+      const repos: RepoInfo[] = [];
+      for (let page = 1; page <= 2; page++) {
+        const r = await call(
+          "GET",
+          `/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page=${page}`,
+        );
+        if (r.status !== 200) return { ok: false, error: "github_failed" };
+        for (const x of r.data as {
+          full_name: string;
+          private: boolean;
+          default_branch: string;
+          permissions?: { push?: boolean };
+        }[])
+          if (x.permissions?.push)
+            repos.push({
+              fullName: x.full_name,
+              private: x.private,
+              defaultBranch: x.default_branch,
+            });
+        if (r.data.length < 100) break;
+      }
+      return { ok: true, repos };
+    },
+  );
 
 export function listBranches(
   db: Db,
   key: CryptoKey,
+  app: GithubApp,
   urls: GithubUrls,
   userId: string,
   repo: string,
   fetchFn: typeof fetch = fetch,
+  now = Date.now(),
 ) {
   if (!validRepo(repo)) return Promise.resolve<Fail>({ ok: false, error: "invalid" });
   return withGithub<{ ok: true; branches: string[]; defaultBranch: string }>(
     db,
     key,
+    app,
     urls,
     userId,
     fetchFn,
+    now,
     async (call) => {
       const info = await call("GET", `/repos/${repo}`);
       if (info.status === 404) return { ok: false, error: "repo_not_found" };
@@ -267,6 +289,7 @@ function checkFile(input: FilePublish): Checked | null {
 export async function publishFile(
   db: Db,
   key: CryptoKey,
+  app: GithubApp,
   urls: GithubUrls,
   userId: string,
   input: FilePublish,
@@ -308,7 +331,7 @@ export async function publishFile(
   if (files.size > MAX_IMAGES || size > MAX_IMAGE_BYTES) return { ok: false, error: "too_large" };
 
   const hash = await sha256Hex(text);
-  return withGithub(db, key, urls, userId, fetchFn, async (call) => {
+  return withGithub(db, key, app, urls, userId, fetchFn, now, async (call) => {
     const repoInfo = await call("GET", `/repos/${c.repo}`);
     if (repoInfo.status === 404) return { ok: false, error: "repo_not_found" };
     if (repoInfo.status !== 200) return { ok: false, error: "github_failed" };
@@ -417,6 +440,7 @@ const GIST_FILE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$/;
 export async function publishGist(
   db: Db,
   key: CryptoKey,
+  app: GithubApp,
   urls: GithubUrls,
   userId: string,
   input: GistPublish,
@@ -454,7 +478,7 @@ export async function publishGist(
     return { ok: false, error: "invalid" };
 
   const hash = await sha256Hex(draftContent);
-  return withGithub(db, key, urls, userId, fetchFn, async (call) => {
+  return withGithub(db, key, app, urls, userId, fetchFn, now, async (call) => {
     const last = await lastOf(db, draftId, "gist");
     let done: Reply | undefined;
     if (last?.gistId) {

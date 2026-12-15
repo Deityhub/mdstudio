@@ -1,15 +1,21 @@
 // A writer's GitHub connection, independent of HTTP. Signing in with GitHub (../auth/github.ts)
 // asks for no repository access and keeps no token. Connecting is a separate, explicit step that
-// asks for it, and the token is kept sealed so publishing can use it later.
+// asks for it, and the tokens are kept sealed so publishing can use them later: an access token
+// that expires after 8 hours, plus the refresh token that renews it (and that GitHub replaces on
+// every use, see tokens.ts), and when each stops working.
 import { eq } from "drizzle-orm";
 import { githubConnections } from "../../../infra/db/schema";
 import type { Db } from "../db";
 import { type GithubApp, type GithubUrls, exchangeCode, githubViewer, revokeToken } from "./client";
 import { openToken, sealToken } from "./crypto";
 
-/** Public repositories and gists by default; `repo` only when the writer asks for private ones. */
-export const PUBLIC_SCOPE = "public_repo gist";
-export const PRIVATE_SCOPE = "repo gist";
+/** Public repositories and gists by default; `repo` only when the writer asks for private ones.
+ * `offline_access` is the one scope GitHub Apps take: it asks for an expiring access token and a
+ * refresh token even on an app that is not configured to issue them (and, from January 2027, every
+ * new app issues only expiring tokens anyway). A token without an expiry simply keeps no refresh
+ * token (tokens.ts). */
+export const PUBLIC_SCOPE = "public_repo gist offline_access";
+export const PRIVATE_SCOPE = "repo gist offline_access";
 
 const canWrite = (scope: string) => /(^| )(public_repo|repo)( |$)/.test(scope);
 
@@ -37,6 +43,14 @@ export async function connectGithub(
     login: who.login,
     scope: grant.scope,
     tokenSealed: await sealToken(key, grant.token, userId),
+    refreshTokenSealed: grant.refreshToken
+      ? await sealToken(key, grant.refreshToken, userId)
+      : null,
+    // No expires_in means GitHub issued a token that never expires: both stay null and it is used
+    // as it is forever.
+    tokenExpiresAt: grant.expiresIn !== undefined ? now + grant.expiresIn * 1000 : null,
+    refreshTokenExpiresAt:
+      grant.refreshExpiresIn !== undefined ? now + grant.refreshExpiresIn * 1000 : null,
     updatedAt: now,
   };
   await db
