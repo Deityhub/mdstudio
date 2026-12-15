@@ -49,8 +49,26 @@ export function fakeGithub(token = "gho_fake") {
   const refresh = new Map<string, string>();
   let refreshed = 0;
 
-  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    Response.json(body, { status, headers });
   const notFound = () => json({ message: "Not Found" }, 404);
+  /** GitHub's pagination header: the next page (and the last), or nothing when all of it fit. */
+  const pageLink = (url: URL, page: number, total: number) => {
+    const pages = Math.max(1, Math.ceil(total / 100));
+    if (page >= pages) return undefined;
+    const at = (n: number) => {
+      const next = new URL(url);
+      next.searchParams.set("page", String(n));
+      return next.toString();
+    };
+    const links = [`<${at(page + 1)}>; rel="next"`].join(", ");
+    return pages > 1 ? [links, `<${at(pages)}>; rel="last"`].join(", ") : links;
+  };
+  /** Emit a 100-item page of `all` with GitHub-style `link` header, or the whole thing on page 1. */
+  const pageOf = (all: unknown[], url: URL, page: number) => {
+    const link = pageLink(url, page, all.length);
+    return json(all.slice((page - 1) * 100, page * 100), 200, link ? { link } : {});
+  };
 
   function addRepo(
     name: string,
@@ -139,7 +157,7 @@ export function fakeGithub(token = "gho_fake") {
         default_branch: r.defaultBranch,
         permissions: { push: r.push },
       }));
-      return json(all.slice((page - 1) * 100, page * 100));
+      return pageOf(all, url, page);
     }
 
     if (path === "/gists" && method === "POST") {
@@ -182,7 +200,11 @@ export function fakeGithub(token = "gho_fake") {
         default_branch: repo.defaultBranch,
         permissions: { push: repo.push },
       });
-    if (rest === "/branches") return json([...repo.branches.keys()].map((name) => ({ name })));
+    if (rest === "/branches") {
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const all = [...repo.branches.keys()].map((name) => ({ name }));
+      return pageOf(all, url, page);
+    }
 
     const ref = /^\/git\/ref\/heads\/(.+)$/.exec(rest);
     if (ref) {

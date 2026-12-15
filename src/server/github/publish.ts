@@ -52,21 +52,77 @@ const isImageUri = (uri: string) => {
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 // GitHub's answers are read field by field after the status is checked, so they are left loose
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Reply = { status: number; data: any };
+type Reply = { status: number; data: any; link?: string };
+// `link` is GitHub's pagination header; it is absent on the last page.
 function github(urls: GithubUrls, token: string, fetchFn: typeof fetch) {
+  // the `link` header GitHub answers with holds absolute URLs, so a page may arrive as one
+  const at = (path: string) => (path.startsWith("http") ? path : `${urls.api}${path}`);
   return async (method: string, path: string, body?: unknown): Promise<Reply> => {
-    const res = await fetchFn(`${urls.api}${path}`, {
+    const res = await fetchFn(at(path), {
       method,
       headers: { ...apiHeaders(token), ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (res.status === 401) throw new Unauthorized();
     const text = await res.text();
-    return { status: res.status, data: text ? JSON.parse(text) : null };
+    const reply: Reply = { status: res.status, data: text ? JSON.parse(text) : null };
+    const link = res.headers.get("link");
+    if (link !== null) reply.link = link;
+    return reply;
   };
 }
 type Call = ReturnType<typeof github>;
+
+/** The URL GitHub's `link` header offers for the next page, or null when this was the last one:
+ * GitHub omits the header entirely when everything fit on a single page. Only same-host URLs are
+ * followed; anything else is treated as end-of-pages to avoid SSRF with the bearer token attached. */
+const nextPage = (link: string | undefined, apiHost: string): string | null => {
+  const found = /<([^>]+)>\s*;\s*rel="next"/i.exec(link ?? "");
+  const match = found?.[1];
+  if (!match) return null;
+  try {
+    const url = new URL(match);
+    return url.host === apiHost ? match : null;
+  } catch {
+    return null;
+  }
+};
+
+type Listed<T> = { ok: true; items: T[]; truncated: boolean } | { ok: false; error: PublishError };
+
+/**
+ * Walks one of GitHub's lists a page at a time, following its `link` header: exactly one request
+ * when everything fits on the first page, one more per page GitHub says there is, and never a
+ * request for a page it does not offer. `maxPages` only guards a pathological account, and says so
+ * with `truncated`.
+ */
+async function paged<T>(
+  call: Call,
+  first: string,
+  take: (item: unknown) => T | null,
+  maxPages: number,
+  apiHost: string,
+): Promise<Listed<T>> {
+  const items: T[] = [];
+  let path: string | null = first;
+  for (let page = 1; path && page <= maxPages; page++) {
+    const r = await call("GET", path);
+    if (r.status !== 200) return { ok: false, error: "github_failed" };
+    for (const x of r.data as unknown[]) {
+      const item = take(x);
+      if (item) items.push(item);
+    }
+    path = nextPage(r.link, apiHost);
+  }
+  return { ok: true, items, truncated: path !== null };
+}
+
+/** A safety valve only: 2,000 repositories is far past what the dialog can show anyway. */
+const MAX_REPO_PAGES = 20;
+/** 1,000 branches; a repository past that is asking to be filtered, not listed. */
+const MAX_BRANCH_PAGES = 10;
 
 /** Opens the token (refreshing it first if it is about to expire), runs `work`, and turns GitHub
  * refusing it or being unreachable into answers. */
@@ -170,7 +226,8 @@ const lastOf = async (db: Db, documentId: string, kind: "file" | "gist") =>
 
 // ---- repositories and branches ---------------------------------------------------------------
 
-/** The repositories the writer can push to, most recently pushed first (up to 200). */
+/** The repositories the writer can push to, most recently pushed first. Follows GitHub's pages,
+ * so an account with hundreds of repositories sees all of them (see paged). */
 export const listRepos = (
   db: Db,
   key: CryptoKey,
@@ -180,7 +237,7 @@ export const listRepos = (
   fetchFn: typeof fetch = fetch,
   now = Date.now(),
 ) =>
-  withGithub<{ ok: true; repos: RepoInfo[] }>(
+  withGithub<{ ok: true; repos: RepoInfo[]; truncated: boolean }>(
     db,
     key,
     app,
@@ -189,28 +246,26 @@ export const listRepos = (
     fetchFn,
     now,
     async (call) => {
-      const repos: RepoInfo[] = [];
-      for (let page = 1; page <= 2; page++) {
-        const r = await call(
-          "GET",
-          `/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page=${page}`,
-        );
-        if (r.status !== 200) return { ok: false, error: "github_failed" };
-        for (const x of r.data as {
-          full_name: string;
-          private: boolean;
-          default_branch: string;
-          permissions?: { push?: boolean };
-        }[])
-          if (x.permissions?.push)
-            repos.push({
-              fullName: x.full_name,
-              private: x.private,
-              defaultBranch: x.default_branch,
-            });
-        if (r.data.length < 100) break;
-      }
-      return { ok: true, repos };
+      const listed = await paged(
+        call,
+        "/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
+        (x) => {
+          const r = x as {
+            full_name: string;
+            private: boolean;
+            default_branch: string;
+            permissions?: { push?: boolean };
+          };
+          return r.permissions?.push
+            ? { fullName: r.full_name, private: r.private, defaultBranch: r.default_branch }
+            : null;
+        },
+        MAX_REPO_PAGES,
+        new URL(urls.api).host,
+      );
+      return listed.ok
+        ? { ok: true, repos: listed.items, truncated: listed.truncated }
+        : { ok: false, error: listed.error };
     },
   );
 
@@ -225,7 +280,7 @@ export function listBranches(
   now = Date.now(),
 ) {
   if (!validRepo(repo)) return Promise.resolve<Fail>({ ok: false, error: "invalid" });
-  return withGithub<{ ok: true; branches: string[]; defaultBranch: string }>(
+  return withGithub<{ ok: true; branches: string[]; defaultBranch: string; truncated: boolean }>(
     db,
     key,
     app,
@@ -237,13 +292,21 @@ export function listBranches(
       const info = await call("GET", `/repos/${repo}`);
       if (info.status === 404) return { ok: false, error: "repo_not_found" };
       if (info.status !== 200) return { ok: false, error: "github_failed" };
-      const list = await call("GET", `/repos/${repo}/branches?per_page=100`);
-      if (list.status !== 200) return { ok: false, error: "github_failed" };
-      return {
-        ok: true,
-        branches: (list.data as { name: string }[]).map((b) => b.name),
-        defaultBranch: info.data.default_branch,
-      };
+      const listed = await paged(
+        call,
+        `/repos/${repo}/branches?per_page=100`,
+        (x) => (x as { name: string }).name,
+        MAX_BRANCH_PAGES,
+        new URL(urls.api).host,
+      );
+      return listed.ok
+        ? {
+            ok: true,
+            branches: listed.items,
+            defaultBranch: info.data.default_branch,
+            truncated: listed.truncated,
+          }
+        : { ok: false, error: listed.error };
     },
   );
 }

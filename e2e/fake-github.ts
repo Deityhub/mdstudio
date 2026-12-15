@@ -100,6 +100,9 @@ createServer(async (req, res) => {
     headers: { authorization: "Bearer gho_fake" },
     ...(text ? { body: text } : {}),
   });
-  res.writeHead(reply.status, { "content-type": "application/json" });
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  const link = reply.headers.get("link");
+  if (link) headers["link"] = link; // GitHub's pagination header, passed on
+  res.writeHead(reply.status, headers);
   res.end(await reply.text());
 }).listen(PORT);

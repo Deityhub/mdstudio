@@ -84,6 +84,9 @@ export function PublishDialog({
 }) {
   const [status, setStatus] = useState<GithubStatus | null>(null);
   const [repos, setRepos] = useState<RepoInfo[]>([]);
+  /** Whether GitHub holds more repositories or branches than we read (see paged on the server). */
+  const [reposTruncated, setReposTruncated] = useState(false);
+  const [branchesTruncated, setBranchesTruncated] = useState(false);
   const [branches, setBranches] = useState<string[] | null>(null);
   const [pubs, setPubs] = useState<Publication[]>([]);
   const [tab, setTab] = useState("repo");
@@ -114,6 +117,7 @@ export function PublishDialog({
     try {
       const r = await githubApi.branches(name);
       setBranches(r.branches);
+      setBranchesTruncated(r.truncated);
       setBranch(r.branches.includes(keep) ? keep : r.defaultBranch);
     } catch (error) {
       setBranches(null);
@@ -131,6 +135,8 @@ export function PublishDialog({
     setStatus(null);
     setBranches(null);
     setRepos([]);
+    setReposTruncated(false);
+    setBranchesTruncated(false);
     setDone(null);
     setProblem("");
     setReplace(false);
@@ -155,7 +161,9 @@ export function PublishDialog({
         if (gist?.path) setGistFile(gist.path);
         if (!file && gist) setTab("gist");
         if (!st.connected) return;
-        setRepos(await githubApi.repos());
+        const listed = await githubApi.repos();
+        setRepos(listed.repos);
+        setReposTruncated(listed.truncated);
         if (file?.repo && file.path) {
           setRepo(file.repo);
           setPath(file.path);
@@ -392,6 +400,29 @@ export function PublishDialog({
                       ))}
                     </SelectContent>
                   </Select>
+                  {reposTruncated && (
+                    <div className="grid gap-1.5">
+                      <Input
+                        id="pub-repo-typed"
+                        aria-label="Repository, typed"
+                        placeholder="owner/name"
+                        value={repo}
+                        onChange={(e) => {
+                          setRepo(e.target.value);
+                          setBranches(null);
+                          setReplace(false);
+                        }}
+                        onBlur={() => {
+                          const name = repo.trim();
+                          if (validRepo(name)) void loadBranches(name);
+                        }}
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        Only the most recent repositories are listed. Type the full owner/name for
+                        one that is not there.
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -418,6 +449,24 @@ export function PublishDialog({
                         ))}
                       </SelectContent>
                     </Select>
+                    {branchesTruncated && (
+                      <div className="grid gap-1.5">
+                        <Input
+                          id="pub-branch-typed"
+                          aria-label="Branch, typed"
+                          placeholder="branch name"
+                          value={branch}
+                          onChange={(e) => {
+                            setBranch(e.target.value);
+                            setReplace(false);
+                          }}
+                        />
+                        <p className="text-sm text-muted-foreground">
+                          Only the first branches are listed. Type the name for one that is not
+                          there.
+                        </p>
+                      </div>
+                    )}
                   </div>
                   <div className="grid gap-1.5">
                     <Label htmlFor="pub-path">File path</Label>

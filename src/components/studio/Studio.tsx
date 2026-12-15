@@ -2550,14 +2550,16 @@ export function Studio({ docId }: { docId: string }) {
               );
           }}
         />
-        <PublishDialog
-          draft={publishTarget && doc && publishTarget.id === doc.id ? doc : publishTarget}
-          open={publishTarget !== null}
-          onOpenChange={(open) => !open && setPublishTarget(null)}
-          beforePublish={publishInCloud ? bringCloudUpToDate : flushOnly}
-          inCloud={publishInCloud}
-          config={checkConfig}
-        />
+        {publishTarget !== null && (
+          <PublishDialog
+            draft={publishTarget && doc && publishTarget.id === doc.id ? doc : publishTarget}
+            open={publishTarget !== null}
+            onOpenChange={(open) => !open && setPublishTarget(null)}
+            beforePublish={publishInCloud ? bringCloudUpToDate : flushOnly}
+            inCloud={publishInCloud}
+            config={checkConfig}
+          />
+        )}
         <Dialog open={toDelete !== null} onOpenChange={(open) => !open && setToDelete(null)}>
           <DialogContent>
             <DialogHeader>

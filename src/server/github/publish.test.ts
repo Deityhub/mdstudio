@@ -477,6 +477,29 @@ describe("repositories and branches", () => {
     ]);
   });
 
+  const repoPages = () => gh.calls.filter((c) => c.startsWith("GET /user/repos")).length;
+
+  it("reads every page GitHub offers, and stops when it offers no more", async () => {
+    for (let n = 1; n <= 250; n++) gh.addRepo(`octo/r${n}`);
+    const r = ok(await listRepos(db, key, app, urls, "a", gh.fetch));
+    expect(r.repos).toHaveLength(251); // the one the suite starts with, plus the 250
+    expect(r.repos.at(-1)?.fullName).toBe("octo/r250");
+    expect(r.truncated).toBe(false);
+    expect(repoPages()).toBe(3); // one request for the first page, one per page after it
+  });
+
+  it("asks once when the repositories fit on one page", async () => {
+    const r = ok(await listRepos(db, key, app, urls, "a", gh.fetch));
+    expect(r.truncated).toBe(false);
+    expect(repoPages()).toBe(1);
+  });
+
+  it("says so instead of reading forever when an account is pathological", async () => {
+    for (let n = 1; n <= 2001; n++) gh.addRepo(`octo/big${n}`);
+    const r = ok(await listRepos(db, key, app, urls, "a", gh.fetch));
+    expect(r.repos).toHaveLength(2000); // the safety valve, not a feature
+    expect(r.truncated).toBe(true);
+  });
   it("lists a repository's branches, and says when it is not there", async () => {
     gh.repos.get("octo/blog")!.branches.set("dev", "x");
     expect(ok(await listBranches(db, key, app, urls, "a", "octo/blog", gh.fetch))).toMatchObject({
@@ -491,6 +514,16 @@ describe("repositories and branches", () => {
       ok: false,
       error: "invalid",
     });
+  });
+
+  it("reads every branch page, and stops when GitHub offers no more", async () => {
+    const repo = gh.repos.get("octo/blog")!;
+    for (let n = 1; n <= 250; n++) repo.branches.set(`b${n}`, "x");
+    const r = ok(await listBranches(db, key, app, urls, "a", "octo/blog", gh.fetch));
+    expect(r.branches).toHaveLength(251);
+    expect(r.branches[0]).toBe("main");
+    expect(r.truncated).toBe(false);
+    expect(gh.calls.filter((c) => c.startsWith("GET /repos/octo/blog/branches"))).toHaveLength(3);
   });
 });
 
