@@ -45,7 +45,9 @@ test("the cloud keeps the text each push replaces, newest first, only the last f
   expect(one.revision.content).toBe("# Draft\n\nversion 5");
 
   // nobody else can read them, whatever id they ask for
-  const other = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
+  const other = await playwright.request.newContext({
+    baseURL: test.info().project.use.baseURL!,
+  });
   await signUp(other);
   expect((await (await other.get(revisionsUrl(id))).json()).revisions).toEqual([]);
   expect((await other.get(`${revisionsUrl(id)}/${listed.revisions[0].id}`)).status()).toBe(404);

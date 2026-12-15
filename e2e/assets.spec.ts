@@ -43,7 +43,9 @@ test("uploads an image, serves it publicly with safe headers, and deletes it", a
   expect(listed.usage).toMatchObject({ count: 1, maxAssets: 10 });
 
   // Someone else cannot delete it; its owner can, and the link stops working.
-  const other = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
+  const other = await playwright.request.newContext({
+    baseURL: test.info().project.use.baseURL!,
+  });
   await signUp(other);
   expect((await other.delete(`/api/assets/${asset.id}`)).status()).toBe(404);
   expect((await request.delete(`/api/assets/${asset.id}`)).status()).toBe(200);

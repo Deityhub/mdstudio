@@ -15,7 +15,7 @@ export const unique = () => `${Date.now()}-${Math.random().toString(36).slice(2,
 
 /** A signed-in account on a server (the main one confirms everyone), as an API context and a cookie. */
 export async function account(
-  playwright: typeof import("@playwright/test").playwright,
+  playwright: typeof import("playwright"),
   name: string,
   /** The server that sends mail, where an account must confirm its address (and where a server-wide switch is safe to throw). */
   onMailServer = false,
@@ -131,7 +131,9 @@ export class Collab {
     return encoding.toUint8Array(e);
   }
   private send(data: Uint8Array) {
-    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(data);
+    if (this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(data as Uint8Array<ArrayBuffer>);
+    }
   }
 
   /** Types into the shared text at a position. */

@@ -8,7 +8,7 @@ const GITHUB = process.env["E2E_GITHUB_URL"]!;
 const revoked = async () => (await (await fetch(`${GITHUB}/__state`)).json()).revoked as number;
 
 async function signedIn(
-  playwright: typeof import("@playwright/test").playwright,
+  playwright: typeof import("playwright"),
   browser: import("@playwright/test").Browser,
   name: string,
 ) {

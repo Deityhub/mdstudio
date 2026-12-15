@@ -4,7 +4,7 @@ import { SITE, asVisitor, linkIn, mailTo, signUp, unique } from "./mail-server";
 export type Account = { request: APIRequestContext; email: string; id: string };
 
 export async function account(
-  playwright: typeof import("@playwright/test").playwright,
+  playwright: typeof import("playwright"),
   name: string,
 ): Promise<Account> {
   const request = await playwright.request.newContext({ baseURL: SITE });
