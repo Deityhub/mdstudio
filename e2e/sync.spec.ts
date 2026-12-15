@@ -33,7 +33,9 @@ test("sync needs a session and is limited to your own documents", async ({
   expect(first.results[0]).toMatchObject({ status: "ok", version: 1 });
 
   // A second account cannot read it, overwrite it or claim its id.
-  const other = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
+  const other = await playwright.request.newContext({
+    baseURL: test.info().project.use.baseURL!,
+  });
   await signUp(other);
   expect((await (await other.get("/api/sync/pull")).json()).docs).toEqual([]);
   const stolen = await (await push(other, [{ ...mine, baseVersion: 1, content: "stolen" }])).json();

@@ -8,7 +8,8 @@
     "vite.config.ts",
     "vitest.config.ts",
     "eslint.config.js",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "e2e/*.ts"
   ],
   "compilerOptions": {
     "target": "ES2022",

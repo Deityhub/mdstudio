@@ -60,9 +60,10 @@ const repoPath = (repo: string) => repo.split("/").map(encodeURIComponent).join(
 export const githubApi = {
   status: () => send<GithubStatus>("/api/github/connection"),
   disconnect: () => send<{ ok: true }>("/api/github/connection", { method: "DELETE" }),
-  repos: async () => (await send<{ repos: RepoInfo[] }>("/api/github/repos")).repos,
+  /** The writer's pushable repositories (and whether GitHub has more than we read). */
+  repos: () => send<{ repos: RepoInfo[]; truncated: boolean }>("/api/github/repos"),
   branches: (repo: string) =>
-    send<{ branches: string[]; defaultBranch: string }>(
+    send<{ branches: string[]; defaultBranch: string; truncated: boolean }>(
       `/api/github/repos/${repoPath(repo)}/branches`,
     ),
   /** What was last published from the draft (reads only our own database). */

@@ -6,6 +6,7 @@ import type { Db } from "../db";
 import { sha256Hex } from "../auth/tokens";
 import { pushDocs } from "../sync/service";
 import { importTokenKey, sealToken } from "./crypto";
+import { validGithubToken } from "./tokens";
 import { fakeGithub } from "./fake";
 import {
   getPublications,
@@ -17,7 +18,9 @@ import {
 } from "./publish";
 
 const urls = { web: "https://github.test", api: "https://api.github.test" };
+const app = { clientId: "cid", clientSecret: "secret" };
 const t0 = Date.UTC(2026, 10, 12, 8, 5);
+const HOUR = 3_600_000;
 const png = "data:image/png;base64,iVBORw0KGgo=";
 const TEXT = "# Launch notes\n\nFirst version\n\n![pic](images/pic.png)\n";
 let db: Db;
@@ -34,16 +37,39 @@ const draft = (over: Record<string, unknown> = {}) => ({
   editedAt: t0,
   ...over,
 });
-const connect = async (userId = "a", token = "gho_fake") =>
-  db.insert(githubConnections).values({
+/** A connection whose access token (and refresh token) were issued by GitHub `expiresIn` seconds
+ * before `at`; `expiresIn: null` is a token GitHub said never expires, which keeps no refresh token. */
+const connect = async (userId = "a", { expiresIn = null as number | null, at = t0 } = {}) => {
+  const res = await gh.fetch(`${urls.web}/login/oauth/access_token`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_id: "cid",
+      client_secret: "secret",
+      code: "abc",
+      redirect_uri: "https://x/cb",
+    }),
+  });
+  const grant = (await res.json()) as {
+    access_token: string;
+    refresh_token: string;
+    expires_in: number;
+  };
+  await db.insert(githubConnections).values({
     userId,
     githubUserId: "7",
     login: "octo",
     scope: "public_repo gist",
-    tokenSealed: await sealToken(key, token, userId),
-    createdAt: t0,
-    updatedAt: t0,
+    tokenSealed: await sealToken(key, grant.access_token, userId),
+    refreshTokenSealed:
+      expiresIn === null ? null : await sealToken(key, grant.refresh_token, userId),
+    tokenExpiresAt: expiresIn === null ? null : at + expiresIn * 1000,
+    refreshTokenExpiresAt: expiresIn === null ? null : at + 15_897_600 * 1000,
+    createdAt: at,
+    updatedAt: at,
   });
+  return grant;
+};
 const file = (over: Record<string, unknown> = {}) => ({
   id: "d1",
   repo: "octo/blog",
@@ -54,7 +80,7 @@ const file = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const publish = (over: Record<string, unknown> = {}, at = t0) =>
-  publishFile(db, key, urls, "a", file(over) as never, gh.fetch, at);
+  publishFile(db, key, app, urls, "a", file(over) as never, gh.fetch, at);
 const ok = <T extends { ok: boolean }>(r: T) => {
   if (!r.ok) throw new Error(JSON.stringify(r));
   return r as Extract<T, { ok: true }>;
@@ -209,7 +235,7 @@ describe("publishFile, branch names", () => {
 describe("publishFile, refusing", () => {
   it("only publishes the caller's own live cloud drafts", async () => {
     expect(await publish({ id: "nope" })).toEqual({ ok: false, error: "not_found" });
-    expect(await publishFile(db, key, urls, "b", file() as never, gh.fetch, t0)).toEqual({
+    expect(await publishFile(db, key, app, urls, "b", file() as never, gh.fetch, t0)).toEqual({
       ok: false,
       error: "not_found",
     });
@@ -227,6 +253,7 @@ describe("publishFile, refusing", () => {
   });
 
   it("refuses paths, repositories, branches and images that are not what they should be", async () => {
+    gh.calls.length = 0; // the connection's own exchange does not count
     for (const bad of [
       { path: "../x.md" },
       { path: "/abs.md" },
@@ -263,8 +290,84 @@ describe("publishFile, refusing", () => {
       }
       return real(input, init);
     };
-    const r = await publishFile(db, key, urls, "a", file() as never, racing, t0);
+    const r = await publishFile(db, key, app, urls, "a", file() as never, racing, t0);
     expect(r).toEqual({ ok: false, error: "conflict" });
+  });
+
+  describe("an access token that expires", () => {
+    it("is used as it is while it is still good (never expires, or outside the buffer)", async () => {
+      await db.delete(githubConnections);
+      const grant = await connect("a", { expiresIn: 28_800 });
+      expect(grant.expires_in).toBe(28_800);
+      expect(await publish({}, t0 + 7 * HOUR)).toEqual(expect.objectContaining({ ok: true }));
+      expect(gh.refreshed()).toBe(0);
+      // 5 minutes before it runs out it is renewed, so no request starts with a token about to die
+      expect(await publish({}, t0 + 8 * HOUR - 5 * 60_000 - 1)).toEqual(
+        expect.objectContaining({ ok: true }),
+      );
+      expect(gh.refreshed()).toBe(0);
+      await db.delete(githubConnections);
+      await connect("a"); // never expires
+      expect(await publish({}, t0 + 90 * 24 * HOUR)).toEqual(expect.objectContaining({ ok: true }));
+      expect(gh.refreshed()).toBe(0);
+    });
+
+    it("is renewed once it is within 5 minutes of running out, and the rotated pair is kept", async () => {
+      await db.delete(githubConnections);
+      const issued = await connect("a", { expiresIn: 28_800 });
+      expect(await publish({}, t0 + 8 * HOUR)).toEqual(expect.objectContaining({ ok: true }));
+      expect(gh.refreshed()).toBe(1);
+      expect(gh.fileAt("octo/blog", "main", "posts/launch.md")?.content).toBe(TEXT);
+      // the new access token and refresh token are stored, with their new expiries
+      const [row] = await db.select().from(githubConnections);
+      expect(row?.tokenExpiresAt).toBe(t0 + 8 * HOUR + 28_800 * 1000);
+      expect(row?.refreshTokenExpiresAt).toBe(t0 + 8 * HOUR + 15_897_600 * 1000);
+      // and the rotated access token is the one publishing now uses
+      const opened = await validGithubToken(db, key, app, urls, "a", gh.fetch, t0 + 8 * HOUR);
+      expect(opened).toMatchObject({ ok: true });
+      if (!opened.ok) throw new Error("expected a token");
+      expect(opened.token).not.toBe(issued.access_token);
+      expect(opened.token).toMatch(/^ghu_/);
+      // the refresh token that was spent no longer works: the writer connects again
+      const stale: typeof fetch = async (input, init) =>
+        await gh.fetch(input, {
+          ...init,
+          body: JSON.stringify({
+            client_id: "cid",
+            client_secret: "secret",
+            grant_type: "refresh_token",
+            refresh_token: issued.refresh_token,
+          }),
+        });
+      expect(await validGithubToken(db, key, app, urls, "a", stale, t0 + 16 * HOUR)).toEqual({
+        ok: false,
+        reason: "not_connected",
+      });
+      expect(await db.select().from(githubConnections)).toHaveLength(0);
+    });
+
+    it("still forgets a connection GitHub refuses the (renewed) token of", async () => {
+      await db.delete(githubConnections);
+      await connect("a", { expiresIn: 28_800 });
+      gh.revoke();
+      expect(await publish({}, t0 + 8 * HOUR)).toEqual({ ok: false, error: "not_connected" });
+      expect(await db.select().from(githubConnections)).toHaveLength(0);
+    });
+
+    it("says GitHub is unreachable when the refresh fails on its own, and keeps the connection", async () => {
+      await db.delete(githubConnections);
+      await connect("a", { expiresIn: 28_800 });
+      const down: typeof fetch = async (input, init) =>
+        String(input).endsWith("/access_token")
+          ? new Response("boom", { status: 502 })
+          : gh.fetch(input, init);
+      expect(
+        await publishFile(db, key, app, urls, "a", file() as never, down, t0 + 8 * HOUR),
+      ).toEqual({ ok: false, error: "github_failed" });
+      expect(await db.select().from(githubConnections)).toHaveLength(1);
+      // the connection is still there: the next try renews it and publishes
+      expect(await publish({}, t0 + 8 * HOUR)).toEqual(expect.objectContaining({ ok: true }));
+    });
   });
 
   it("never returns or sends the token anywhere but GitHub", async () => {
@@ -276,7 +379,7 @@ describe("publishFile, refusing", () => {
 
 describe("publishGist", () => {
   it("makes a secret gist by default, and updates the same one afterwards", async () => {
-    const first = ok(await publishGist(db, key, urls, "a", { id: "d1" }, gh.fetch, t0));
+    const first = ok(await publishGist(db, key, app, urls, "a", { id: "d1" }, gh.fetch, t0));
     expect(first.result).toMatchObject({
       kind: "gist",
       url: expect.stringContaining("gist.github.com"),
@@ -291,7 +394,16 @@ describe("publishGist", () => {
       t0 + 5,
     );
     ok(
-      await publishGist(db, key, urls, "a", { id: "d1", description: "Notes" }, gh.fetch, t0 + 10),
+      await publishGist(
+        db,
+        key,
+        app,
+        urls,
+        "a",
+        { id: "d1", description: "Notes" },
+        gh.fetch,
+        t0 + 10,
+      ),
     );
     expect(gh.gists.size).toBe(1);
     expect(gh.gists.get(id!)).toMatchObject({
@@ -306,6 +418,7 @@ describe("publishGist", () => {
       await publishGist(
         db,
         key,
+        app,
         urls,
         "a",
         { id: "d1", public: true, filename: "notes.md" },
@@ -319,6 +432,7 @@ describe("publishGist", () => {
       await publishGist(
         db,
         key,
+        app,
         urls,
         "a",
         { id: "d1", public: true, filename: "notes.md" },
@@ -331,12 +445,12 @@ describe("publishGist", () => {
 
   it("refuses odd file names and drafts that are not the caller's", async () => {
     expect(
-      await publishGist(db, key, urls, "a", { id: "d1", filename: "../x" }, gh.fetch, t0),
+      await publishGist(db, key, app, urls, "a", { id: "d1", filename: "../x" }, gh.fetch, t0),
     ).toEqual({
       ok: false,
       error: "invalid",
     });
-    expect(await publishGist(db, key, urls, "b", { id: "d1" }, gh.fetch, t0)).toEqual({
+    expect(await publishGist(db, key, app, urls, "b", { id: "d1" }, gh.fetch, t0)).toEqual({
       ok: false,
       error: "not_found",
     });
@@ -344,7 +458,7 @@ describe("publishGist", () => {
 
   it("keeps a file and a gist record apart", async () => {
     ok(await publish());
-    ok(await publishGist(db, key, urls, "a", { id: "d1" }, gh.fetch, t0));
+    ok(await publishGist(db, key, app, urls, "a", { id: "d1" }, gh.fetch, t0));
     expect((await getPublications(db, "a", "d1")).map((p) => p.kind).sort()).toEqual([
       "file",
       "gist",
@@ -356,27 +470,60 @@ describe("repositories and branches", () => {
   it("lists the repositories the writer can push to, most recent first", async () => {
     gh.addRepo("octo/readonly", { push: false });
     gh.addRepo("octo/secret", { private: true });
-    const r = ok(await listRepos(db, key, urls, "a", gh.fetch));
+    const r = ok(await listRepos(db, key, app, urls, "a", gh.fetch));
     expect(r.repos).toEqual([
       { fullName: "octo/blog", private: false, defaultBranch: "main" },
       { fullName: "octo/secret", private: true, defaultBranch: "main" },
     ]);
   });
 
+  const repoPages = () => gh.calls.filter((c) => c.startsWith("GET /user/repos")).length;
+
+  it("reads every page GitHub offers, and stops when it offers no more", async () => {
+    for (let n = 1; n <= 250; n++) gh.addRepo(`octo/r${n}`);
+    const r = ok(await listRepos(db, key, app, urls, "a", gh.fetch));
+    expect(r.repos).toHaveLength(251); // the one the suite starts with, plus the 250
+    expect(r.repos.at(-1)?.fullName).toBe("octo/r250");
+    expect(r.truncated).toBe(false);
+    expect(repoPages()).toBe(3); // one request for the first page, one per page after it
+  });
+
+  it("asks once when the repositories fit on one page", async () => {
+    const r = ok(await listRepos(db, key, app, urls, "a", gh.fetch));
+    expect(r.truncated).toBe(false);
+    expect(repoPages()).toBe(1);
+  });
+
+  it("says so instead of reading forever when an account is pathological", async () => {
+    for (let n = 1; n <= 2001; n++) gh.addRepo(`octo/big${n}`);
+    const r = ok(await listRepos(db, key, app, urls, "a", gh.fetch));
+    expect(r.repos).toHaveLength(2000); // the safety valve, not a feature
+    expect(r.truncated).toBe(true);
+  });
   it("lists a repository's branches, and says when it is not there", async () => {
     gh.repos.get("octo/blog")!.branches.set("dev", "x");
-    expect(ok(await listBranches(db, key, urls, "a", "octo/blog", gh.fetch))).toMatchObject({
+    expect(ok(await listBranches(db, key, app, urls, "a", "octo/blog", gh.fetch))).toMatchObject({
       branches: ["main", "dev"],
       defaultBranch: "main",
     });
-    expect(await listBranches(db, key, urls, "a", "octo/nope", gh.fetch)).toEqual({
+    expect(await listBranches(db, key, app, urls, "a", "octo/nope", gh.fetch)).toEqual({
       ok: false,
       error: "repo_not_found",
     });
-    expect(await listBranches(db, key, urls, "a", "bad repo", gh.fetch)).toEqual({
+    expect(await listBranches(db, key, app, urls, "a", "bad repo", gh.fetch)).toEqual({
       ok: false,
       error: "invalid",
     });
+  });
+
+  it("reads every branch page, and stops when GitHub offers no more", async () => {
+    const repo = gh.repos.get("octo/blog")!;
+    for (let n = 1; n <= 250; n++) repo.branches.set(`b${n}`, "x");
+    const r = ok(await listBranches(db, key, app, urls, "a", "octo/blog", gh.fetch));
+    expect(r.branches).toHaveLength(251);
+    expect(r.branches[0]).toBe("main");
+    expect(r.truncated).toBe(false);
+    expect(gh.calls.filter((c) => c.startsWith("GET /repos/octo/blog/branches"))).toHaveLength(3);
   });
 });
 

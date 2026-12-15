@@ -67,7 +67,7 @@ export async function networkSwitch(page: Page, opts: { everything?: boolean } =
     server.onMessage((m) => ws.send(m));
     server.onClose((code) => {
       open.delete(link);
-      ws.close({ code });
+      ws.close({ ...(code !== undefined ? { code } : {}) });
     });
   });
   return {

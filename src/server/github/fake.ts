@@ -1,7 +1,10 @@
 // An in-memory stand-in for the parts of GitHub's API that publishing uses, as a `fetch`, for
 // tests. It keeps real git semantics where they matter: a blob has an id that follows its content,
 // a tree is built on a base tree, a commit's parent must be the branch's head to move it, and
-// creating a branch twice is refused.
+// creating a branch twice is refused. It also answers the token endpoint the way GitHub does with
+// expiring tokens: a code brings an access token that expires (28800 s by default) with a refresh
+// token that expires with it, and trading a refresh token rotates both (the old pair stops working,
+// a bad refresh token is a 400).
 type Commit = { tree: string; parents: string[]; message: string };
 type Repo = {
   private: boolean;
@@ -25,6 +28,11 @@ function hash40(text: string) {
   return out;
 }
 
+/** How long an issued access token lasts, in seconds (GitHub's default: 8 hours). */
+const ACCESS_SECONDS = 28_800;
+/** How long an issued refresh token lasts if it goes unused, in seconds (6 months). */
+const REFRESH_SECONDS = 15_897_600;
+
 export function fakeGithub(token = "gho_fake") {
   const repos = new Map<string, Repo>();
   const gists = new Map<
@@ -35,9 +43,32 @@ export function fakeGithub(token = "gho_fake") {
   let counter = 0;
   let valid = true;
   const pretend = { gistsGone: false };
+  // The OAuth side: which access tokens GitHub still honours, which refresh tokens it still
+  // accepts, and which access token each refresh token was issued with (trading one kills both).
+  const access = new Set([token]);
+  const refresh = new Map<string, string>();
+  let refreshed = 0;
 
-  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    Response.json(body, { status, headers });
   const notFound = () => json({ message: "Not Found" }, 404);
+  /** GitHub's pagination header: the next page (and the last), or nothing when all of it fit. */
+  const pageLink = (url: URL, page: number, total: number) => {
+    const pages = Math.max(1, Math.ceil(total / 100));
+    if (page >= pages) return undefined;
+    const at = (n: number) => {
+      const next = new URL(url);
+      next.searchParams.set("page", String(n));
+      return next.toString();
+    };
+    const links = [`<${at(page + 1)}>; rel="next"`].join(", ");
+    return pages > 1 ? [links, `<${at(pages)}>; rel="last"`].join(", ") : links;
+  };
+  /** Emit a 100-item page of `all` with GitHub-style `link` header, or the whole thing on page 1. */
+  const pageOf = (all: unknown[], url: URL, page: number) => {
+    const link = pageLink(url, page, all.length);
+    return json(all.slice((page - 1) * 100, page * 100), 200, link ? { link } : {});
+  };
 
   function addRepo(
     name: string,
@@ -85,11 +116,38 @@ export function fakeGithub(token = "gho_fake") {
   const fetchFn: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
-    calls.push(`${method} ${url.pathname}${url.search}`);
-    const auth = (init?.headers as Record<string, string> | undefined)?.["authorization"];
-    if (!valid || auth !== `Bearer ${token}`) return json({ message: "Bad credentials" }, 401);
-    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     const path = url.pathname;
+    calls.push(`${method} ${path}${url.search}`);
+
+    // The token endpoint takes no bearer token: a code or a refresh token is traded here, and
+    // GitHub rotates both tokens (the refresh token that was spent, and the access token it was
+    // issued with, stop working).
+    if (path === "/login/oauth/access_token" && method === "POST") {
+      const sent = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (sent["grant_type"] === "refresh_token") {
+        const offered = String(sent["refresh_token"] ?? "");
+        if (!refresh.has(offered)) return json({ error: "bad_refresh_token" }, 400);
+        access.delete(refresh.get(offered)!);
+        refresh.delete(offered);
+        refreshed += 1;
+      }
+      const next = `ghu_${++counter}`;
+      const nextRefresh = `ghr_${++counter}`;
+      access.add(next);
+      refresh.set(nextRefresh, next);
+      return json({
+        access_token: next,
+        expires_in: ACCESS_SECONDS,
+        refresh_token: nextRefresh,
+        refresh_token_expires_in: REFRESH_SECONDS,
+        scope: "",
+      });
+    }
+
+    const auth = (init?.headers as Record<string, string> | undefined)?.["authorization"];
+    const bearer = auth?.startsWith("Bearer ") ? auth.slice(7) : "";
+    if (!valid || !access.has(bearer)) return json({ message: "Bad credentials" }, 401);
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
 
     if (path === "/user/repos") {
       const page = Number(url.searchParams.get("page") ?? 1);
@@ -99,7 +157,7 @@ export function fakeGithub(token = "gho_fake") {
         default_branch: r.defaultBranch,
         permissions: { push: r.push },
       }));
-      return json(all.slice((page - 1) * 100, page * 100));
+      return pageOf(all, url, page);
     }
 
     if (path === "/gists" && method === "POST") {
@@ -142,7 +200,11 @@ export function fakeGithub(token = "gho_fake") {
         default_branch: repo.defaultBranch,
         permissions: { push: repo.push },
       });
-    if (rest === "/branches") return json([...repo.branches.keys()].map((name) => ({ name })));
+    if (rest === "/branches") {
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const all = [...repo.branches.keys()].map((name) => ({ name }));
+      return pageOf(all, url, page);
+    }
 
     const ref = /^\/git\/ref\/heads\/(.+)$/.exec(rest);
     if (ref) {
@@ -230,6 +292,8 @@ export function fakeGithub(token = "gho_fake") {
     gists,
     calls,
     pretend,
+    /** How many refresh tokens have been traded, so a test can tell a rotation happened. */
+    refreshed: () => refreshed,
     /** Makes GitHub refuse the token from now on, as if it were revoked. */
     revoke: () => void (valid = false),
     /** Changes a file on a branch behind the writer's back, as a commit from someone else. */

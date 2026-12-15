@@ -115,7 +115,9 @@ test("nobody else can read, change or remove your link, and cross-site requests 
   const { id } = await cloudDraft(request, me);
   await publish(request, id);
 
-  const other = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
+  const other = await playwright.request.newContext({
+    baseURL: test.info().project.use.baseURL!,
+  });
   await signUp(other);
   expect((await (await other.get("/api/share")).json()).shares).toEqual([]);
   expect((await publish(other, id)).status()).toBe(404);
