@@ -2,6 +2,7 @@ import { Check, ExternalLink, Github, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Dialog,
   DialogContent,
@@ -41,26 +42,25 @@ import { extractDataImages, usedImages } from "@/lib/storage/archive";
 /** Set before leaving for GitHub, so the editor reopens this dialog on the draft when it is back. */
 export const PUBLISH_AFTER_CONNECT = "mdstudio:publish-after-connect";
 
+const ERROR_CODES = {
+  not_found: "This draft hasn't reached your cloud yet. Wait for it to sync, then try again.",
+  invalid: "Check the repository, branch and file path, and try again.",
+  not_connected: "GitHub isn't connected, or the connection ended. Connect it again.",
+  repo_not_found:
+    "That repository wasn't found, or this connection can't see it. For a private repository, allow private repositories. For an organization's, the organization may need to approve mdstudio.",
+  branch_not_found: "That branch wasn't found. Pick one from the list.",
+  no_access: "You don't have write access to that repository.",
+  exists: "A file is already there.",
+  conflict: "The branch changed while publishing. Try again.",
+  too_large: "The images are too large to send (up to 20 images, about 4.5 MB). Host them first.",
+  github_failed: "GitHub didn't accept that. Try again in a moment.",
+  feature_unavailable: "Publishing to GitHub isn't set up on this server.",
+  too_many: "You've published a lot in the last hour. Try again a little later.",
+  failed: "Couldn't reach the server. Check your connection and try again.",
+};
+
 const explain = (error: unknown) =>
-  error instanceof GithubError
-    ? {
-        not_found: "This draft hasn't reached your cloud yet. Wait for it to sync, then try again.",
-        invalid: "Check the repository, branch and file path, and try again.",
-        not_connected: "GitHub isn't connected, or the connection ended. Connect it again.",
-        repo_not_found:
-          "That repository wasn't found, or this connection can't see it. For a private repository, allow private repositories. For an organization's, the organization may need to approve mdstudio.",
-        branch_not_found: "That branch wasn't found. Pick one from the list.",
-        no_access: "You don't have write access to that repository.",
-        exists: "A file is already there.",
-        conflict: "The branch changed while publishing. Try again.",
-        too_large:
-          "The images are too large to send (up to 20 images, about 4.5 MB). Host them first.",
-        github_failed: "GitHub didn't accept that. Try again in a moment.",
-        feature_unavailable: "Publishing to GitHub isn't set up on this server.",
-        too_many: "You've published a lot in the last hour. Try again a little later.",
-        failed: "Couldn't reach the server. Check your connection and try again.",
-      }[error.code]
-    : "Something went wrong. Try again.";
+  error instanceof GithubError ? ERROR_CODES[error.code] : "Something went wrong. Try again.";
 
 /**
  * Publishes a cloud draft to the writer's GitHub: a file in a repository (committed, or as a pull
@@ -97,7 +97,9 @@ export function PublishDialog({
   const [gistNote, setGistNote] = useState("");
   const [gistPublic, setGistPublic] = useState(false);
   const [allowPrivate, setAllowPrivate] = useState(false);
-  const [busy, setBusy] = useState<"load" | "branches" | "publish" | "disconnect" | null>(null);
+  const [busy, setBusy] = useState<
+    "load" | "branches" | "publish" | "disconnect" | "connect" | null
+  >(null);
   const [problem, setProblem] = useState("");
   const [done, setDone] = useState<PublishResult | null>(null);
   const [stale, setStale] = useState(false);
@@ -160,8 +162,14 @@ export function PublishDialog({
           if (file.branch) await loadBranches(file.repo, file.branch);
         }
       } catch (error) {
-        if (live && !handleAccountError(error, () => onOpenChange(false)))
-          setProblem(explain(error));
+        if (live && !handleAccountError(error, () => onOpenChange(false))) {
+          const _err = explain(error);
+          setProblem(_err);
+
+          if (_err === ERROR_CODES["not_connected"]) {
+            setStatus({ available: true, connected: false });
+          }
+        }
       } finally {
         if (live) setBusy(null);
       }
@@ -246,13 +254,17 @@ export function PublishDialog({
     });
 
   const connect = (withPrivate: boolean) => {
+    setBusy("connect");
     try {
       sessionStorage.setItem(PUBLISH_AFTER_CONNECT, draft.id);
     } catch {
       // without it the editor just opens normally when the writer is back
     }
-    window.location.assign(connectUrl(withPrivate));
+    setTimeout(() => {
+      window.location.assign(connectUrl(withPrivate));
+    }, 0);
   };
+
   const disconnect = async () => {
     setBusy("disconnect");
     try {
@@ -312,8 +324,10 @@ export function PublishDialog({
               type="button"
               className="justify-self-start"
               onClick={() => connect(allowPrivate)}
+              loading={busy === "connect"}
             >
-              <Github /> Connect GitHub
+              <Github />
+              {"Connect GitHub"}
             </Button>
           </div>
         )}
@@ -323,37 +337,30 @@ export function PublishDialog({
             <div className="flex flex-col gap-1">
               <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
                 Connected as <strong className="text-foreground">{status?.login}</strong>
-                <button
-                  type="button"
-                  className="underline-offset-4 hover:underline"
-                  disabled={busy !== null}
-                  onClick={() => void disconnect()}
-                >
-                  Disconnect
-                </button>
-              </p>
-
-              <div className="flex gap-3 text-sm">
-                {!status?.available && (
-                  <button
-                    type="button"
-                    className="text-primary underline-offset-4 hover:underline"
-                    disabled={busy !== null}
-                    onClick={() => connect(allowPrivate)}
-                  >
-                    Reconnect GitHub
-                  </button>
-                )}
                 {!status?.private && (
-                  <button
+                  <Button
                     type="button"
-                    className="text-primary underline-offset-4 hover:underline"
+                    className="p-0"
                     onClick={() => connect(true)}
+                    variant={"link"}
+                    loading={busy === "connect"}
                   >
                     Allow private repositories
-                  </button>
+                  </Button>
                 )}
-              </div>
+                <Button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void disconnect()}
+                  variant={"link"}
+                  className="p-0 text-muted-foreground"
+                  loading={busy === "disconnect"}
+                >
+                  Disconnect
+                </Button>
+              </p>
+
+              {/* <div className="flex gap-3 text-sm"></div> */}
             </div>
 
             <Tabs value={tab} onValueChange={setTab}>
@@ -608,23 +615,30 @@ export function PublishDialog({
             </Button>
           ) : (
             connected && (
-              <Button
-                type="button"
-                loading={busy === "publish"}
-                pending={busy !== null && busy !== "publish"}
-                disabled={tab === "repo" ? !ready : false}
-                onClick={() => void (tab === "repo" ? publishFile() : publishGist())}
-              >
-                {tab === "gist"
-                  ? pubs.some((p) => p.kind === "gist")
-                    ? "Update gist"
-                    : "Create gist"
-                  : mode === "pull_request"
-                    ? "Open pull request"
-                    : sameTarget
-                      ? "Publish update"
-                      : "Publish"}
-              </Button>
+              <div className="flex w-full justify-between">
+                <div className="flex items-center justify-end text-sm text-muted-foreground">
+                  {busy === "load" && <Spinner text="fetching repos..." size="sm" />}
+                  {busy === "branches" && <Spinner text="fetching branches..." size="sm" />}
+                </div>
+
+                <Button
+                  type="button"
+                  loading={busy === "publish"}
+                  pending={busy !== null && busy !== "publish"}
+                  disabled={tab === "repo" ? !ready : false}
+                  onClick={() => void (tab === "repo" ? publishFile() : publishGist())}
+                >
+                  {tab === "gist"
+                    ? pubs.some((p) => p.kind === "gist")
+                      ? "Update gist"
+                      : "Create gist"
+                    : mode === "pull_request"
+                      ? "Open pull request"
+                      : sameTarget
+                        ? "Publish update"
+                        : "Publish"}
+                </Button>
+              </div>
             )
           )}
         </DialogFooter>
