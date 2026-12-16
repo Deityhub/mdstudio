@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0 (2026-12-16)
+
+### Features
+
+- implement pagination for GitHub repositories and branches, enhancing the PublishDialog and API interactions
+- enhance PublishDialog with improved error handling and loading indicators
+- renew GitHub tokens with a refresh token
+
+### Fixes
+
+- make e2e tests pass strict typecheck
+
 ## 0.11.0 (2026-12-14)
 
 ### Features
