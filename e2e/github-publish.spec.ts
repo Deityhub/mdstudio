@@ -31,6 +31,30 @@ test("a draft is committed with its images beside it, then updated in place", as
   await context.close();
 });
 
+test("a token that has run out is renewed on the server, and publishing goes on", async ({
+  playwright,
+  browser,
+}) => {
+  // the access token this connection is about to get has already expired
+  await (await fetch(`${GITHUB}/__expiring?on=1`)).json();
+  const { context, page, id, content } = await writer(playwright, browser, "gp-expired");
+  const before = (await (await fetch(`${GITHUB}/__state`)).json()).refreshed as number;
+  const path = `posts/${unique()}.md`;
+  const first = await publish(page, {
+    target: "file",
+    id,
+    repo: "octo/blog",
+    branch: "main",
+    path,
+    mode: "commit",
+  });
+  expect(first.status()).toBe(200); // without the refresh this would be 409 not_connected
+  expect((await fileOn("octo/blog", "main", path))?.content).toBe(content);
+  const after = (await (await fetch(`${GITHUB}/__state`)).json()).refreshed as number;
+  expect(after).toBeGreaterThanOrEqual(before + 1); // the refresh token was traded for a new pair
+  await context.close();
+});
+
 test("a file that is already there is only replaced when the writer says so", async ({
   playwright,
   browser,

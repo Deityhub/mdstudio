@@ -153,8 +153,8 @@ export const reposHandler = (request: Request) =>
     // reading GitHub's lists costs a request each, so it is limited per account
     const t = await hit(db, `ghread:${user.id}`, limits.github_reads_per_hour, HOUR);
     if (!t.allowed) return tooMany(t.retryAfter);
-    const r = await listRepos(db, cfg.key, cfg.urls, user.id);
-    return r.ok ? json({ repos: r.repos }) : fail(r.error);
+    const r = await listRepos(db, cfg.key, cfg.app, cfg.urls, user.id);
+    return r.ok ? json({ repos: r.repos, truncated: r.truncated }) : fail(r.error);
   });
 
 export const branchesHandler = (request: Request, owner: string, name: string) =>
@@ -165,8 +165,10 @@ export const branchesHandler = (request: Request, owner: string, name: string) =
     // reading GitHub's lists costs a request each, so it is limited per account
     const t = await hit(db, `ghread:${user.id}`, limits.github_reads_per_hour, HOUR);
     if (!t.allowed) return tooMany(t.retryAfter);
-    const r = await listBranches(db, cfg.key, cfg.urls, user.id, `${owner}/${name}`);
-    return r.ok ? json({ branches: r.branches, defaultBranch: r.defaultBranch }) : fail(r.error);
+    const r = await listBranches(db, cfg.key, cfg.app, cfg.urls, user.id, `${owner}/${name}`);
+    return r.ok
+      ? json({ branches: r.branches, defaultBranch: r.defaultBranch, truncated: r.truncated })
+      : fail(r.error);
   });
 
 /** What was last published from a draft (a file and/or a gist). Reads only our own database. */
@@ -201,7 +203,7 @@ export const publishHandler = (request: Request) =>
       await refreshCollabText(request, db, user.id, body["id"]);
     const r =
       body["target"] === "file"
-        ? await publishFile(db, cfg.key, cfg.urls, user.id, body as never)
-        : await publishGist(db, cfg.key, cfg.urls, user.id, body as never);
+        ? await publishFile(db, cfg.key, cfg.app, cfg.urls, user.id, body as never)
+        : await publishGist(db, cfg.key, cfg.app, cfg.urls, user.id, body as never);
     return r.ok ? json({ result: r.result }) : fail(r.error);
   });

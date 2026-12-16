@@ -35,14 +35,21 @@ describe("githubApi", () => {
   });
 
   it("lists repositories and the branches of one, with the name in the address", async () => {
-    mockFetch(reply({ repos: [{ fullName: "octo/blog", private: false, defaultBranch: "main" }] }));
-    expect(await githubApi.repos()).toEqual([
-      { fullName: "octo/blog", private: false, defaultBranch: "main" },
-    ]);
-    const fn = mockFetch(reply({ branches: ["main"], defaultBranch: "main" }));
+    mockFetch(
+      reply({
+        repos: [{ fullName: "octo/blog", private: false, defaultBranch: "main" }],
+        truncated: false,
+      }),
+    );
+    expect(await githubApi.repos()).toEqual({
+      repos: [{ fullName: "octo/blog", private: false, defaultBranch: "main" }],
+      truncated: false,
+    });
+    const fn = mockFetch(reply({ branches: ["main"], defaultBranch: "main", truncated: false }));
     expect(await githubApi.branches("octo/my repo")).toEqual({
       branches: ["main"],
       defaultBranch: "main",
+      truncated: false,
     });
     expect(fn.mock.calls[0]![0]).toBe("/api/github/repos/octo/my%20repo/branches");
   });

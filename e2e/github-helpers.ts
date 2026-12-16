@@ -13,7 +13,7 @@ export const fileOn = async (repo: string, branch: string, path: string) => {
 };
 
 export async function writer(
-  playwright: typeof import("@playwright/test").playwright,
+  playwright: typeof import("playwright"),
   browser: Browser,
   name: string,
   { connect = true }: { connect?: boolean } = {},

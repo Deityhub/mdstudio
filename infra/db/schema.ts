@@ -71,7 +71,7 @@ export const oauthAccounts = sqliteTable(
   (t) => [unique().on(t.provider, t.providerUserId)],
 );
 
-/** A writer's GitHub connection for publishing. The token is sealed (see src/server/github/crypto.ts). */
+/** A writer's GitHub connection for publishing. The tokens are sealed (see src/server/github/crypto.ts). */
 export const githubConnections = sqliteTable("github_connections", {
   userId: text("user_id")
     .primaryKey()
@@ -81,6 +81,12 @@ export const githubConnections = sqliteTable("github_connections", {
   /** The scopes GitHub granted, space separated. */
   scope: text("scope").notNull(),
   tokenSealed: text("token_sealed").notNull(),
+  /** The sealed refresh token that renews the access one; null for a token that never expires. */
+  refreshTokenSealed: text("refresh_token_sealed"),
+  /** When the access token stops working, Unix ms; null when GitHub said it never expires. */
+  tokenExpiresAt: integer("token_expires_at"),
+  /** When the refresh token stops working if it goes unused, Unix ms; null when it never expires. */
+  refreshTokenExpiresAt: integer("refresh_token_expires_at"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
